@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 
 public final class CsvParser {
+    public static final int MIN_PASSWORD = 12;
     public static final int MAX_PASSWORD = 4096;
 
     private CsvParser() {
@@ -38,50 +39,141 @@ public final class CsvParser {
         if (rows == null || rows.isEmpty()) {
             return result;
         }
+        int cols = 0;
+        for (int r = 0; r < Math.min(rows.size(), 50); r++) {
+            if (rows.get(r) != null) {
+                cols = Math.max(cols, rows.get(r).size());
+            }
+        }
+        if (cols <= 0) {
+            return result;
+        }
 
         int titleIdx = 0;
         int userIdx = 1;
-        int passIdx = 2;
+        int passIdx = cols - 1;
         boolean hasHeader = false;
+        boolean passByHeader = false;
         List<String> first = rows.get(0);
         for (int i = 0; i < first.size(); i++) {
             String h = first.get(i) == null ? "" : first.get(i).trim().toLowerCase(Locale.ROOT);
-            if (h.contains("password") || h.contains("пароль") || h.equals("pass") || h.equals("pwd")) {
+            if (h.contains("password") || h.contains("пароль") || h.contains("парол")
+                    || h.equals("pass") || h.equals("pwd") || h.contains("pwd")) {
                 passIdx = i;
                 hasHeader = true;
+                passByHeader = true;
             } else if (h.contains("login") || h.contains("username") || h.contains("логин")
-                    || h.equals("user") || h.equals("e-mail") || h.equals("email")) {
+                    || h.equals("user") || h.equals("e-mail") || h.equals("email")
+                    || h.contains("почт") || h.contains("логин")) {
                 userIdx = i;
                 hasHeader = true;
             } else if (h.contains("name") || h.contains("title") || h.contains("название")
-                    || h.contains("сервис") || h.contains("сайт") || h.equals("site")) {
+                    || h.contains("сервис") || h.contains("сайт") || h.equals("site")
+                    || h.contains("ресурс") || h.contains("систем") || h.contains("портал")) {
                 titleIdx = i;
                 hasHeader = true;
             }
         }
 
+        if (!passByHeader) {
+            // заголовок не дал колонку пароля — ищем по содержимому
+            int best = -1;
+            int bestScore = 0;
+            for (int c = 0; c < cols; c++) {
+                int score = 0;
+                for (int r = 0; r < Math.min(rows.size(), 200); r++) {
+                    List<String> row = rows.get(r);
+                    if (row != null && c < row.size() && looksLikePassword(row.get(c))) {
+                        score++;
+                    }
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = c;
+                }
+            }
+            if (best < 0) {
+                return result;
+            }
+            passIdx = best;
+            if (!hasHeader) {
+                if (cols == 1) {
+                    titleIdx = -1;
+                    userIdx = -1;
+                } else {
+                    titleIdx = -1;
+                    userIdx = -1;
+                    for (int c = 0; c < cols; c++) {
+                        if (c == passIdx) {
+                            continue;
+                        }
+                        if (titleIdx < 0) {
+                            titleIdx = c;
+                        } else if (userIdx < 0) {
+                            userIdx = c;
+                        }
+                    }
+                }
+            }
+        }
+        if (passIdx >= cols) {
+            passIdx = cols - 1;
+        }
+        if (titleIdx >= cols) {
+            titleIdx = -1;
+        }
+        if (userIdx >= cols) {
+            userIdx = -1;
+        }
+
         int start = hasHeader ? 1 : 0;
         for (int r = start; r < rows.size(); r++) {
             List<String> row = rows.get(r);
-            if (row == null || row.size() <= Math.max(titleIdx, Math.max(userIdx, passIdx))) {
+            if (row == null || passIdx >= row.size()) {
                 continue;
             }
-            String title = row.get(titleIdx) == null ? "" : row.get(titleIdx).trim();
-            String username = row.get(userIdx) == null ? "" : row.get(userIdx).trim();
             String password = row.get(passIdx);
-            if (password == null || password.isEmpty() || password.length() > MAX_PASSWORD) {
+            if (password == null) {
+                continue;
+            }
+            password = password.trim();
+            if (password.length() < MIN_PASSWORD || password.length() > MAX_PASSWORD) {
                 continue;
             }
             if (password.indexOf('\n') >= 0 || password.indexOf('\r') >= 0
                     || password.indexOf('\t') >= 0) {
                 continue;
             }
+            String title = titleIdx >= 0 && titleIdx < row.size() && row.get(titleIdx) != null
+                    ? row.get(titleIdx).trim() : "";
+            String username = userIdx >= 0 && userIdx < row.size() && row.get(userIdx) != null
+                    ? row.get(userIdx).trim() : "";
             if (title.isEmpty() && username.isEmpty()) {
-                continue;
+                title = "Пароль " + (result.size() + 1);
             }
             result.add(new Entry(title, username, password));
         }
         return result;
+    }
+
+    private static boolean looksLikePassword(String s) {
+        if (s == null) {
+            return false;
+        }
+        s = s.trim();
+        if (s.length() < MIN_PASSWORD || s.length() > MAX_PASSWORD) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c <= 0x20 || c > 0x7E) {
+                return false;
+            }
+        }
+        if (s.indexOf('@') >= 0 && s.indexOf('.') >= 0) {
+            return false; // похоже на e-mail
+        }
+        return true;
     }
 
     private static char detectDelimiter(String text) {

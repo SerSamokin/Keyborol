@@ -5,6 +5,7 @@ public class Entry {
     public String username;
     public String password;
     public boolean used;
+    public boolean lastUsed;
     public int useCount;
 
     public Entry() {

@@ -33,6 +33,7 @@ public final class Vault {
     public static final class Data {
         public final List<Entry> entries = new ArrayList<>();
         public String keyHex;
+        public long insertedCount;
     }
 
     private Vault() {
@@ -71,6 +72,7 @@ public final class Vault {
             if (data.keyHex != null && data.keyHex.isEmpty()) {
                 data.keyHex = null;
             }
+            data.insertedCount = root.optLong("inserted", 0);
         }
         if (array != null) {
             for (int i = 0; i < array.length(); i++) {
@@ -80,6 +82,7 @@ public final class Vault {
                 e.username = o.optString("username", "");
                 e.password = o.optString("password", "");
                 e.used = o.optBoolean("used", false);
+                e.lastUsed = o.optBoolean("last", false);
                 e.useCount = o.optInt("useCount", 0);
                 if (!e.password.isEmpty()) {
                     data.entries.add(e);
@@ -97,11 +100,13 @@ public final class Vault {
             o.put("username", e.username == null ? "" : e.username);
             o.put("password", e.password == null ? "" : e.password);
             o.put("used", e.used);
+            o.put("last", e.lastUsed);
             o.put("useCount", e.useCount);
             array.put(o);
         }
         JSONObject root = new JSONObject();
         root.put("entries", array);
+        root.put("inserted", data.insertedCount);
         if (data.keyHex != null) {
             root.put("key", data.keyHex);
         }

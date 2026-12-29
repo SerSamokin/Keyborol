@@ -2,15 +2,17 @@ package com.sersamokin.keyborol;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
-import android.provider.OpenableColumns;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.provider.OpenableColumns;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -19,7 +21,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
-import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckedTextView;
@@ -38,7 +39,9 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 100;
     private static final int REQ_ENABLE = 101;
     private static final int REQ_PERMS = 102;
-    private static final int USES_TO_MARK = 2;
+    private static final long REPEAT_DELAY_MS = 700;
+    private static final int SCROLL_STEP = 10;
+
     private static final String[] BLE_31 = {
             Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_CONNECT
@@ -49,30 +52,31 @@ public class MainActivity extends Activity {
 
     private LinearLayout pinView;
     private LinearLayout mainView;
+    private LinearLayout svcView;
     private EditText pinEdit;
     private EditText confirmEdit;
+    private EditText searchEdit;
     private Button pinButton;
     private TextView pinStatus;
-    private EditText searchEdit;
     private TextView mainStatus;
+    private TextView svcStatus;
+    private TextView svcStats;
     private ListView listView;
-    private Button bleButton;
-    private Button importButton;
-    private Button insertButton;
-    private Button pairButton;
-    private Button lockButton;
+    private EntryAdapter adapter;
 
     private final List<Entry> entries = new ArrayList<>();
     private final List<Entry> filtered = new ArrayList<>();
-    private EntryAdapter adapter;
     private Entry selected;
     private Entry pendingEntry;
-    private Entry lastCompleted;
+    private Entry lastEntry;
+    private int pendingLeft;
     private String currentPin;
     private String keyHex;
     private String pendingKey;
+    private long insertedCount;
     private BleManager ble;
     private boolean externalActivity;
+    private final Handler handler = new Handler();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,62 +87,42 @@ public class MainActivity extends Activity {
         ble = new BleManager(this, new BleManager.Listener() {
             @Override
             public void onStatus(String text) {
-                runOnUiThread(() -> mainStatus.setText(text));
+                runOnUiThread(() -> {
+                    mainStatus.setText(text);
+                    if (svcView != null && svcView.getVisibility() == View.VISIBLE) {
+                        updateSvc();
+                        svcStatus.setText(text);
+                    }
+                });
             }
 
             @Override
             public void onAck(boolean ok, String text) {
-                runOnUiThread(() -> {
-                    Entry sent = pendingEntry;
-                    pendingEntry = null;
-                    if (sent != null && ok) {
-                        sent.useCount++;
-                        if (sent.useCount >= USES_TO_MARK) {
-                            sent.used = true;
-                        }
-                        if (lastCompleted != null && lastCompleted != sent) {
-                            int prev = entries.indexOf(lastCompleted);
-                            int cur = entries.indexOf(sent);
-                            if (prev >= 0 && cur > prev) {
-                                lastCompleted.used = true;
-                            }
-                        }
-                        lastCompleted = sent;
-                        saveVault();
-                        adapter.notifyDataSetChanged();
-                        mainStatus.setText("Готово: пароль введён"
-                                + (sent.used ? " (использован)" : ""));
-                    } else if (sent != null) {
-                        mainStatus.setText("Ошибка: " + text);
-                    } else {
-                        mainStatus.setText(ok ? "Готово" : "Ошибка: " + text);
-                    }
-                });
+                runOnUiThread(() -> handleAck(ok, text));
             }
 
             @Override
             public void onPaired(boolean ok, String text) {
-                runOnUiThread(() -> {
-                    ble.setPairing(false);
-                    ble.close();
-                    if (ok) {
-                        keyHex = pendingKey;
-                        pendingKey = null;
-                        saveVault();
-                        mainStatus.setText("Устройство привязано: общий ключ сохранён, пароли шифруются");
-                    } else {
-                        pendingKey = null;
-                        mainStatus.setText("Привязка не удалась: " + text);
-                    }
-                });
+                runOnUiThread(() -> handlePaired(ok, text));
             }
         });
         setupPinMode();
     }
 
+    // ---------- интерфейс ----------
+
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
+        root.addView(buildPinView(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(buildMainView(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(buildSvcView(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return root;
+    }
 
+    private View buildPinView() {
         pinView = new LinearLayout(this);
         pinView.setOrientation(LinearLayout.VERTICAL);
         pinView.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -173,6 +157,7 @@ public class MainActivity extends Activity {
 
         pinButton = new Button(this);
         pinButton.setText("Разблокировать");
+        pinButton.setAllCaps(false);
         pinButton.setOnClickListener(v -> onPinSubmit());
         pinView.addView(pinButton, marginTop(16));
 
@@ -180,10 +165,13 @@ public class MainActivity extends Activity {
         pinStatus.setTextSize(14);
         pinStatus.setGravity(Gravity.CENTER);
         pinView.addView(pinStatus, marginTop(12));
+        return pinView;
+    }
 
+    private View buildMainView() {
         mainView = new LinearLayout(this);
         mainView.setOrientation(LinearLayout.VERTICAL);
-        mainView.setPadding(dp(12), dp(12), dp(12), dp(12));
+        mainView.setPadding(dp(10), dp(10), dp(10), dp(10));
 
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
@@ -194,62 +182,90 @@ public class MainActivity extends Activity {
         top.addView(searchEdit, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        bleButton = new Button(this);
-        bleButton.setText("BLE");
-        bleButton.setOnClickListener(v -> startBle());
-        top.addView(bleButton);
+        Button menuButton = new Button(this);
+        menuButton.setText("Меню");
+        menuButton.setAllCaps(false);
+        menuButton.setOnClickListener(v -> showService());
+        top.addView(menuButton);
 
-        importButton = new Button(this);
+        Button importButton = new Button(this);
         importButton.setText("Excel");
-        importButton.setOnClickListener(v -> pickCsv());
+        importButton.setAllCaps(false);
+        importButton.setOnClickListener(v -> pickFile());
         top.addView(importButton);
         mainView.addView(top, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         mainStatus = new TextView(this);
         mainStatus.setTextSize(14);
-        mainView.addView(mainStatus, marginTop(4));
+        mainView.addView(mainStatus);
 
-        TextView hint = new TextView(this);
-        hint.setTextSize(12);
-        hint.setText("CSV/XLSX • длинные до 4096 • ';' как есть • 2 вставки → ✓");
-        mainView.addView(hint, marginTop(2));
+        LinearLayout scrollRow = new LinearLayout(this);
+        scrollRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button up = new Button(this);
+        up.setText("▲ Вверх");
+        up.setAllCaps(false);
+        up.setOnClickListener(v -> scrollBy(-SCROLL_STEP));
+        scrollRow.addView(up, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button down = new Button(this);
+        down.setText("▼ Вниз");
+        down.setAllCaps(false);
+        down.setOnClickListener(v -> scrollBy(SCROLL_STEP));
+        scrollRow.addView(down, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mainView.addView(scrollRow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         listView = new ListView(this);
         adapter = new EntryAdapter();
         listView.setAdapter(adapter);
         listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
         listView.setFastScrollEnabled(true);
-        listView.setOnItemClickListener((AdapterView<?> parent, View view, int position, long id) -> {
+        listView.setVerticalScrollBarEnabled(true);
+        listView.setScrollingCacheEnabled(false);
+        listView.setOnItemClickListener((parent, view, position, id) -> {
             if (position >= 0 && position < filtered.size()) {
                 selected = filtered.get(position);
                 listView.setItemChecked(position, true);
-                mainStatus.setText("Выбрано: " + selected.title
-                        + " (" + selected.password.length() + " симв.)");
+                mainStatus.setText("Выбрано: " + quickLabel(selected));
             }
         });
         mainView.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        insertButton = new Button(this);
-        insertButton.setText("Вставить");
-        insertButton.setOnClickListener(v -> insertSelected());
-        bottom.addView(insertButton, new LinearLayout.LayoutParams(0,
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        Button insert = new Button(this);
+        insert.setText("Вставить");
+        insert.setAllCaps(false);
+        insert.setOnClickListener(v -> insertSelected(false));
+        row1.addView(insert, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        pairButton = new Button(this);
-        pairButton.setText("Привязать");
-        pairButton.setOnClickListener(v -> startPair());
-        bottom.addView(pairButton, new LinearLayout.LayoutParams(0,
+        Button insert2 = new Button(this);
+        insert2.setText("Вставить ×2");
+        insert2.setAllCaps(false);
+        insert2.setOnClickListener(v -> insertSelected(true));
+        row1.addView(insert2, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mainView.addView(row1, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        lockButton = new Button(this);
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        Button longButton = new Button(this);
+        longButton.setText("Длинный…");
+        longButton.setAllCaps(false);
+        longButton.setOnClickListener(v -> showLongDialog());
+        row2.addView(longButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button lockButton = new Button(this);
         lockButton.setText("Закрыть");
+        lockButton.setAllCaps(false);
         lockButton.setOnClickListener(v -> lock());
-        bottom.addView(lockButton);
-        mainView.addView(bottom, new LinearLayout.LayoutParams(
+        row2.addView(lockButton, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mainView.addView(row2, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         searchEdit.addTextChangedListener(new TextWatcher() {
@@ -267,12 +283,60 @@ public class MainActivity extends Activity {
             }
         });
 
-        root.addView(pinView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(mainView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         mainView.setVisibility(View.GONE);
-        return root;
+        return mainView;
+    }
+
+    private View buildSvcView() {
+        svcView = new LinearLayout(this);
+        svcView.setOrientation(LinearLayout.VERTICAL);
+        svcView.setPadding(dp(16), dp(16), dp(16), dp(16));
+
+        TextView title = new TextView(this);
+        title.setText("Сервисное меню");
+        title.setTextSize(22);
+        title.setGravity(Gravity.CENTER);
+        svcView.addView(title);
+
+        svcStatus = new TextView(this);
+        svcStatus.setTextSize(15);
+        svcView.addView(svcStatus, marginTop(12));
+
+        svcStats = new TextView(this);
+        svcStats.setTextSize(15);
+        svcView.addView(svcStats, marginTop(8));
+
+        Button connect = new Button(this);
+        connect.setText("Подключить BLE");
+        connect.setAllCaps(false);
+        connect.setOnClickListener(v -> startBle());
+        svcView.addView(connect, marginTop(16));
+
+        Button pair = new Button(this);
+        pair.setText("Привязать (удерживать кнопку на ESP32 3 с)");
+        pair.setAllCaps(false);
+        pair.setOnClickListener(v -> startPair());
+        svcView.addView(pair);
+
+        Button reset = new Button(this);
+        reset.setText("Сбросить счётчик вставок");
+        reset.setAllCaps(false);
+        reset.setOnClickListener(v -> {
+            insertedCount = 0;
+            saveVault();
+            updateSvc();
+            mainStatus.setText("Счётчик вставок сброшен");
+        });
+        svcView.addView(reset);
+
+        Button back = new Button(this);
+        back.setText("Назад");
+        back.setAllCaps(false);
+        back.setOnClickListener(v -> showMainScreen());
+        svcView.addView(back);
+
+        svcView.setVisibility(View.GONE);
+        return svcView;
     }
 
     private LinearLayout.LayoutParams marginTop(int top) {
@@ -286,10 +350,39 @@ public class MainActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    // ---------- экраны ----------
+
+    private void showMainScreen() {
+        svcView.setVisibility(View.GONE);
+        mainView.setVisibility(View.VISIBLE);
+    }
+
+    private void showService() {
+        updateSvc();
+        mainView.setVisibility(View.GONE);
+        svcView.setVisibility(View.VISIBLE);
+    }
+
+    private void updateSvc() {
+        if (svcStatus == null) {
+            return;
+        }
+        svcStatus.setText("BLE: " + (ble != null && ble.isConnected()
+                ? "подключено, канал зашифрован"
+                : "не подключено")
+                + "\nКлюч привязки: " + (keyHex == null ? "нет (устройство не привязано)" : "есть")
+                + "\nУстройство: PasswdStation");
+        svcStats.setText("Вставлено паролей: " + insertedCount
+                + "\nЗаписей в базе: " + entries.size());
+    }
+
+    // ---------- PIN ----------
+
     private void setupPinMode() {
         boolean exists = Vault.exists(this);
         pinView.setVisibility(View.VISIBLE);
         mainView.setVisibility(View.GONE);
+        svcView.setVisibility(View.GONE);
         confirmEdit.setVisibility(exists ? View.GONE : View.VISIBLE);
         pinButton.setText(exists ? "Разблокировать" : "Создать хранилище");
         pinStatus.setText(exists ? "" : "Задайте PIN (минимум 6 цифр)");
@@ -311,14 +404,22 @@ public class MainActivity extends Activity {
                 }
                 entries.clear();
                 keyHex = null;
+                insertedCount = 0;
                 Vault.save(this, pin, vaultData());
             } else {
                 Vault.Data loaded = Vault.load(this, pin);
                 entries.clear();
                 entries.addAll(loaded.entries);
                 keyHex = loaded.keyHex;
+                insertedCount = loaded.insertedCount;
             }
             currentPin = pin;
+            lastEntry = null;
+            for (Entry e : entries) {
+                if (e.lastUsed) {
+                    lastEntry = e;
+                }
+            }
             showMain();
         } catch (Exception e) {
             pinStatus.setText("Неверный PIN или повреждённая база");
@@ -327,17 +428,18 @@ public class MainActivity extends Activity {
 
     private void showMain() {
         pinView.setVisibility(View.GONE);
+        svcView.setVisibility(View.GONE);
         mainView.setVisibility(View.VISIBLE);
         pinEdit.setText("");
         confirmEdit.setText("");
         searchEdit.setText("");
         selected = null;
         refreshList();
-        mainStatus.setText((entries.isEmpty()
-                ? "База пуста — импортируйте CSV"
-                : "Записей: " + entries.size())
+        mainStatus.setText("Записей: " + entries.size()
                 + (keyHex == null ? " • устройство не привязано" : " • устройство привязано"));
     }
+
+    // ---------- список ----------
 
     private void refreshList() {
         applyFilter();
@@ -349,61 +451,206 @@ public class MainActivity extends Activity {
         listView.clearChoices();
         filtered.clear();
         for (Entry e : entries) {
-            if (query.isEmpty()
-                    || (e.title != null && e.title.toLowerCase(Locale.ROOT).contains(query))
-                    || (e.username != null && e.username.toLowerCase(Locale.ROOT).contains(query))) {
+            boolean hit = query.isEmpty();
+            if (!hit && e.title != null && e.title.toLowerCase(Locale.ROOT).contains(query)) {
+                hit = true;
+            }
+            if (!hit && e.username != null && e.username.toLowerCase(Locale.ROOT).contains(query)) {
+                hit = true;
+            }
+            if (hit) {
                 filtered.add(e);
             }
         }
         adapter.notifyDataSetChanged();
-    }
-
-    private Vault.Data vaultData() {
-        Vault.Data d = new Vault.Data();
-        d.entries.addAll(entries);
-        d.keyHex = keyHex;
-        return d;
-    }
-
-    private void saveVault() {
-        if (currentPin != null) {
-            try {
-                Vault.save(this, currentPin, vaultData());
-            } catch (Exception ignored) {
-            }
+        if (query.isEmpty()) {
+            mainStatus.setText("Показано: " + filtered.size() + " из " + entries.size());
+        } else {
+            mainStatus.setText("Найдено: " + filtered.size() + " из " + entries.size());
         }
     }
 
-    private void insertSelected() {
+    private void scrollBy(int delta) {
+        int count = filtered.size();
+        if (count == 0) {
+            return;
+        }
+        int first = listView.getFirstVisiblePosition();
+        int pos = Math.max(0, Math.min(count - 1, first + delta));
+        listView.setSelection(pos);
+        mainStatus.setText("Позиция " + (pos + 1) + " из " + count);
+    }
+
+    private String quickLabel(Entry e) {
+        String t = e.title == null ? "" : e.title;
+        return t + (e.username == null || e.username.isEmpty() ? "" : " — " + e.username)
+                + " (" + e.password.length() + " симв.)";
+    }
+
+    // ---------- вставка ----------
+
+    private String asciiError(String password) {
+        for (int i = 0; i < password.length(); i++) {
+            char c = password.charAt(i);
+            if (c < 0x20 || c > 0x7E) {
+                return "В пароле есть символы вне ASCII — не поддерживается";
+            }
+        }
+        return null;
+    }
+
+    private void insertSelected(boolean twice) {
         if (pendingEntry != null) {
             mainStatus.setText("Подождите завершения вставки");
             return;
         }
         if (selected == null) {
-            mainStatus.setText("Сначала выберите запись");
+            mainStatus.setText("Сначала выберите запись в списке");
             return;
         }
         if (keyHex == null) {
-            mainStatus.setText("Устройство не привязано: нажмите «Привязать»");
+            mainStatus.setText("Устройство не привязано: Меню → Привязать");
             return;
         }
         if (ble == null || !ble.isConnected()) {
-            mainStatus.setText("Нет подключения BLE (кнопка BLE)");
+            mainStatus.setText("Нет подключения BLE: Меню → Подключить BLE");
             return;
         }
-        for (int i = 0; i < selected.password.length(); i++) {
-            char c = selected.password.charAt(i);
-            if (c < 0x20 || c > 0x7E) {
-                mainStatus.setText("В пароле есть символы вне ASCII — пока не поддерживается");
-                return;
-            }
+        String err = asciiError(selected.password);
+        if (err != null) {
+            mainStatus.setText(err);
+            return;
         }
         pendingEntry = selected;
-        if (ble.sendPassword(selected.password)) {
-            mainStatus.setText("Отправлено (" + selected.password.length() + " симв.), ждём ACK...");
+        pendingLeft = twice ? 2 : 1;
+        mainStatus.setText("Отправка (" + selected.password.length() + " симв.)…");
+        sendPending(selected);
+    }
+
+    private void sendManual(String raw) {
+        String pwd = raw == null ? "" : raw.trim();
+        if (pwd.isEmpty()) {
+            mainStatus.setText("Пустой пароль");
+            return;
+        }
+        if (pendingEntry != null) {
+            mainStatus.setText("Подождите завершения вставки");
+            return;
+        }
+        if (keyHex == null) {
+            mainStatus.setText("Устройство не привязано: Меню → Привязать");
+            return;
+        }
+        if (ble == null || !ble.isConnected()) {
+            mainStatus.setText("Нет подключения BLE: Меню → Подключить BLE");
+            return;
+        }
+        String err = asciiError(pwd);
+        if (err != null) {
+            mainStatus.setText(err);
+            return;
+        }
+        Entry temp = new Entry("Длинный пароль", "", pwd);
+        pendingEntry = temp;
+        pendingLeft = 1;
+        mainStatus.setText("Отправка " + pwd.length() + " симв.…");
+        sendPending(temp);
+    }
+
+    private void sendPending(Entry e) {
+        if (ble == null || !ble.isConnected()) {
+            pendingEntry = null;
+            pendingLeft = 0;
+            mainStatus.setText("Нет подключения BLE");
+            return;
+        }
+        if (!ble.sendPassword(e.password)) {
+            pendingEntry = null;
+            pendingLeft = 0;
+            mainStatus.setText("Не удалось отправить");
+        }
+    }
+
+    private void handleAck(boolean ok, String text) {
+        if (pendingEntry == null) {
+            mainStatus.setText(ok ? "Готово" : "Ошибка: " + text);
+            return;
+        }
+        Entry sent = pendingEntry;
+        if (!ok) {
+            pendingEntry = null;
+            pendingLeft = 0;
+            mainStatus.setText("Ошибка: " + text);
+            return;
+        }
+        markInserted(sent);
+        pendingLeft--;
+        saveVault();
+        adapter.notifyDataSetChanged();
+        if (svcView.getVisibility() == View.VISIBLE) {
+            updateSvc();
+        }
+        if (pendingLeft > 0) {
+            mainStatus.setText("Вставлено, повтор…");
+            handler.postDelayed(() -> {
+                if (pendingEntry == sent) {
+                    sendPending(sent);
+                }
+            }, REPEAT_DELAY_MS);
         } else {
             pendingEntry = null;
-            mainStatus.setText("Не удалось отправить");
+            mainStatus.setText("Готово: вставлен пароль \"" + quickLabel(sent) + "\"");
+        }
+    }
+
+    private void markInserted(Entry e) {
+        if (lastEntry != null && lastEntry != e) {
+            lastEntry.used = true;
+        }
+        if (lastEntry == e) {
+            e.used = true;
+        }
+        for (Entry x : entries) {
+            if (x != e && x.lastUsed) {
+                x.lastUsed = false;
+            }
+        }
+        e.lastUsed = true;
+        e.useCount++;
+        insertedCount++;
+        lastEntry = e;
+    }
+
+    private void showLongDialog() {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("вставьте или введите пароль");
+        input.setTextSize(16);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("Длинный пароль строкой")
+                .setView(input)
+                .setPositiveButton("Вставить", (d, w) -> sendManual(input.getText().toString()))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    // ---------- BLE ----------
+
+    private void handlePaired(boolean ok, String text) {
+        ble.setPairing(false);
+        ble.close();
+        if (ok) {
+            keyHex = pendingKey;
+            pendingKey = null;
+            saveVault();
+            mainStatus.setText("Устройство привязано: общий ключ сохранён");
+        } else {
+            pendingKey = null;
+            mainStatus.setText("Привязка не удалась: " + text);
+        }
+        if (svcView.getVisibility() == View.VISIBLE) {
+            updateSvc();
         }
     }
 
@@ -434,13 +681,11 @@ public class MainActivity extends Activity {
             return;
         }
         if (!ble.isBluetoothEnabled()) {
-            Intent enable = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
-            externalActivity = true;
-            startActivityForResult(enable, REQ_ENABLE);
+            mainStatus.setText("Включите Bluetooth и нажмите ещё раз");
             return;
         }
         if (keyHex == null) {
-            mainStatus.setText("Сначала привяжите устройство: кнопка «Привязать»");
+            mainStatus.setText("Сначала привяжите устройство: Меню → Привязать");
             return;
         }
         ble.setPairing(false);
@@ -464,10 +709,12 @@ public class MainActivity extends Activity {
         ble.setKey(Crypto.unhex(pendingKey));
         ble.setPairing(true);
         ble.startScan();
-        mainStatus.setText("Удерживайте кнопку на устройстве 3 с (LED мигает) — идёт привязка...");
+        mainStatus.setText("Удерживайте кнопку на ESP32 3 с (LED мигает) — идёт привязка…");
     }
 
-    private void pickCsv() {
+    // ---------- импорт ----------
+
+    private void pickFile() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -498,15 +745,12 @@ public class MainActivity extends Activity {
 
     private void importUri(Uri uri) {
         String name = displayName(uri);
-        boolean xlsx = false;
-        if (name != null) {
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.endsWith(".xls")) {
-                mainStatus.setText("Старый .xls не поддерживается — сохраните как .xlsx или CSV");
-                return;
-            }
-            xlsx = lower.endsWith(".xlsx");
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".xls")) {
+            mainStatus.setText("Формат .xls не поддерживается: пересохраните как .xlsx или CSV");
+            return;
         }
+        boolean xlsx = lower.endsWith(".xlsx");
         InputStream in = null;
         try {
             in = getContentResolver().openInputStream(uri);
@@ -514,17 +758,29 @@ public class MainActivity extends Activity {
                 mainStatus.setText("Не удалось открыть файл");
                 return;
             }
+            mainStatus.setText("Читаю " + name + "…");
             List<Entry> imported = xlsx ? XlsxParser.parse(in) : CsvParser.parse(in);
-            if (imported.isEmpty()) {
-                mainStatus.setText("В файле не найдено записей");
-                return;
+            int dup = 0;
+            int added = 0;
+            for (Entry e : imported) {
+                if (isDuplicate(e)) {
+                    dup++;
+                    continue;
+                }
+                entries.add(e);
+                added++;
             }
-            entries.addAll(imported);
             saveVault();
             refreshList();
-            mainStatus.setText("Импортировано: " + imported.size());
+            if (imported.isEmpty()) {
+                mainStatus.setText("В файле не найдено паролей длиной от 12 символов");
+            } else {
+                mainStatus.setText("Импортировано: " + added
+                        + (dup > 0 ? ", дублей пропущено: " + dup : ""));
+            }
         } catch (Exception e) {
-            mainStatus.setText("Ошибка чтения файла");
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            mainStatus.setText("Ошибка чтения файла: " + msg);
         } finally {
             if (in != null) {
                 try {
@@ -535,8 +791,41 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isDuplicate(Entry e) {
+        for (Entry x : entries) {
+            if (eq(x.password, e.password) && eq(x.title, e.title) && eq(x.username, e.username)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean eq(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
+    // ---------- хранилище и блокировка ----------
+
+    private Vault.Data vaultData() {
+        Vault.Data d = new Vault.Data();
+        d.entries.addAll(entries);
+        d.keyHex = keyHex;
+        d.insertedCount = insertedCount;
+        return d;
+    }
+
+    private void saveVault() {
+        if (currentPin != null) {
+            try {
+                Vault.save(this, currentPin, vaultData());
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private void lock() {
         externalActivity = false;
+        handler.removeCallbacksAndMessages(null);
         if (ble != null) {
             ble.setPairing(false);
             ble.close();
@@ -544,14 +833,15 @@ public class MainActivity extends Activity {
         }
         keyHex = null;
         pendingKey = null;
+        pendingEntry = null;
+        pendingLeft = 0;
         entries.clear();
         filtered.clear();
         if (adapter != null) {
             adapter.notifyDataSetChanged();
         }
         selected = null;
-        pendingEntry = null;
-        lastCompleted = null;
+        lastEntry = null;
         currentPin = null;
         setupPinMode();
         pinStatus.setText("Заблокировано");
@@ -569,7 +859,7 @@ public class MainActivity extends Activity {
                 }
             }
             if (all) {
-                startBle();
+                mainStatus.setText("Разрешения BLE выданы — нажмите «Подключить BLE»");
             } else {
                 mainStatus.setText("Нет разрешения для BLE");
             }
@@ -597,13 +887,16 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         super.onStop();
-        if (mainView != null && mainView.getVisibility() == View.VISIBLE && !externalActivity) {
+        boolean visible = (mainView != null && mainView.getVisibility() == View.VISIBLE)
+                || (svcView != null && svcView.getVisibility() == View.VISIBLE);
+        if (visible && !externalActivity) {
             lock();
         }
     }
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         if (ble != null) {
             ble.close();
         }
@@ -612,11 +905,15 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (svcView != null && svcView.getVisibility() == View.VISIBLE) {
+            showMainScreen();
+            return;
+        }
         if (mainView != null && mainView.getVisibility() == View.VISIBLE) {
             lock();
-        } else {
-            super.onBackPressed();
+            return;
         }
+        super.onBackPressed();
     }
 
     private final class EntryAdapter extends ArrayAdapter<Entry> {
@@ -630,9 +927,16 @@ public class MainActivity extends Activity {
             Entry e = getItem(position);
             if (view instanceof CheckedTextView && e != null) {
                 CheckedTextView text = (CheckedTextView) view;
-                text.setText((e.used ? "✓ " : "") + e.title
+                String mark = e.used ? "✓ " : (e.lastUsed ? "▶ " : "");
+                text.setText(mark + (e.title == null ? "" : e.title)
                         + (e.username == null || e.username.isEmpty() ? "" : " — " + e.username));
-                text.setTextColor(e.used ? Color.GRAY : Color.BLACK);
+                if (e.lastUsed) {
+                    text.setBackgroundColor(Color.rgb(255, 236, 150));
+                    text.setTextColor(Color.BLACK);
+                } else {
+                    text.setBackgroundColor(Color.TRANSPARENT);
+                    text.setTextColor(e.used ? Color.GRAY : Color.BLACK);
+                }
             }
             return view;
         }

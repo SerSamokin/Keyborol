@@ -14,8 +14,29 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PATH: ${{ github.workspace }}/signing/keystore.p12
+      KEYSTORE_PASS: keyborol-app
+      KEY_ALIAS: keyborol
     steps:
       - uses: actions/checkout@v4
+
+      - name: Восстановить ключ подписи из кэша
+        uses: actions/cache@v4
+        with:
+          path: signing/keystore.p12
+          key: keyborol-signing-key-v1
+
+      - name: Создать постоянный ключ, если его нет
+        run: |
+          mkdir -p signing
+          if [ ! -f signing/keystore.p12 ]; then
+            keytool -genkeypair -v -keystore signing/keystore.p12 -storetype PKCS12 \
+              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10950 \
+              -storepass "$KEYSTORE_PASS" -keypass "$KEYSTORE_PASS" \
+              -dname "CN=Keyborol, O=Sergey Samokhin, C=RU"
+          fi
+          ls -l signing/
 
       - uses: actions/setup-java@v4
         with:
@@ -37,11 +58,11 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Build debug APK
+      - name: Build release APK
         run: |
           set -o pipefail
           cd android
-          gradle --no-daemon assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          gradle --no-daemon assembleRelease 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Закоммитить лог при ошибке
         if: failure()
@@ -55,24 +76,29 @@ jobs:
 
       - name: Подготовить APK
         run: |
-          SRC=android/app/build/outputs/apk/debug/app-debug.apk
+          SRC=android/app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "$SRC" | head -6 || true
           mkdir -p out
           cp "$SRC" out/keyborol.apk
           sha256sum out/keyborol.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Keyborol-debug-apk
+          name: Keyborol-apk
           path: out/keyborol.apk
           if-no-files-found: error
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2
-          name: Keyborol 1.2
+          tag_name: v1.3
+          name: Keyborol 1.3
           body: |
-            Keyborol 1.2 (debug APK): протокол 2 — пароль шифруется AES-256-GCM
-            на общем ключе, взаимная аутентификация HMAC-SHA256, привязка кнопкой
-            на устройстве. Открытым текстом пароль по воздуху не идёт.
+            Keyborol 1.3: импорт XLSX/CSV (пароли от 12 символов, гибкий выбор колонок),
+            прокрутка списка (палец + кнопки «Вверх/Вниз» + быстрый ползунок), кнопки
+            «Вставить» и «Вставить ×2» (в два поля подряд), режим «Длинный пароль строкой»,
+            сервисное меню (BLE: подключение/привязка, счётчик вставленных паролей),
+            пометка использованных (2 раза подряд или при переходе к другому),
+            подсветка последнего использованного. Протокол 2: AES-256-GCM + HMAC-аутентификация.
           files: out/keyborol.apk
           fail_on_unmatched_files: true
