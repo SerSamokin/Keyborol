@@ -39,7 +39,6 @@ public class MainActivity extends Activity {
     private static final int REQ_IMPORT = 100;
     private static final int REQ_ENABLE = 101;
     private static final int REQ_PERMS = 102;
-    private static final long REPEAT_DELAY_MS = 700;
     private static final int SCROLL_STEP = 10;
     private static final int LONG_MIN = 64;
 
@@ -76,7 +75,6 @@ public class MainActivity extends Activity {
     private Entry selected;
     private Entry pendingEntry;
     private Entry lastEntry;
-    private int pendingLeft;
     private String currentPin;
     private String keyHex;
     private String pendingKey;
@@ -146,7 +144,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.6");
+        subtitle.setText("Локальное хранилище паролей • версия 1.3.7");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -256,15 +254,9 @@ public class MainActivity extends Activity {
         Button insert = new Button(this);
         insert.setText("Вставить");
         insert.setAllCaps(false);
-        insert.setOnClickListener(v -> insertSelected(false));
-        row1.addView(insert, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button insert2 = new Button(this);
-        insert2.setText("Вставить ×2");
-        insert2.setAllCaps(false);
-        insert2.setOnClickListener(v -> insertSelected(true));
-        row1.addView(insert2, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        insert.setOnClickListener(v -> insertSelected());
+        row1.addView(insert, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         mainView.addView(row1, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -399,15 +391,9 @@ public class MainActivity extends Activity {
         Button ins = new Button(this);
         ins.setText("Вставить");
         ins.setAllCaps(false);
-        ins.setOnClickListener(v -> sendEntry(longSelected, false));
-        row1.addView(ins, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button ins2 = new Button(this);
-        ins2.setText("Вставить ×2");
-        ins2.setAllCaps(false);
-        ins2.setOnClickListener(v -> sendEntry(longSelected, true));
-        row1.addView(ins2, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ins.setOnClickListener(v -> sendEntry(longSelected));
+        row1.addView(ins, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         longView.addView(row1, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -625,8 +611,8 @@ public class MainActivity extends Activity {
         return null;
     }
 
-    private void insertSelected(boolean twice) {
-        sendEntry(selected, twice);
+    private void insertSelected() {
+        sendEntry(selected);
     }
 
     private void setMsg(String text) {
@@ -636,7 +622,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void sendEntry(Entry e, boolean twice) {
+    private void sendEntry(Entry e) {
         if (pendingEntry != null) {
             setMsg("Подождите завершения вставки");
             return;
@@ -659,7 +645,6 @@ public class MainActivity extends Activity {
             return;
         }
         pendingEntry = e;
-        pendingLeft = twice ? 2 : 1;
         setMsg("Отправка (" + e.password.length() + " симв.)…");
         sendPending(e);
     }
@@ -689,22 +674,19 @@ public class MainActivity extends Activity {
         }
         Entry temp = new Entry("Длинный пароль", "", pwd);
         pendingEntry = temp;
-        pendingLeft = 1;
-        mainStatus.setText("Отправка " + pwd.length() + " симв.…");
+        setMsg("Отправка " + pwd.length() + " симв.…");
         sendPending(temp);
     }
 
     private void sendPending(Entry e) {
         if (ble == null || !ble.isConnected()) {
             pendingEntry = null;
-            pendingLeft = 0;
-            mainStatus.setText("Нет подключения BLE");
+            setMsg("Нет подключения BLE");
             return;
         }
         if (!ble.sendPassword(e.password)) {
             pendingEntry = null;
-            pendingLeft = 0;
-            mainStatus.setText("Не удалось отправить");
+            setMsg("Не удалось отправить");
         }
     }
 
@@ -714,30 +696,18 @@ public class MainActivity extends Activity {
             return;
         }
         Entry sent = pendingEntry;
+        pendingEntry = null;
         if (!ok) {
-            pendingEntry = null;
-            pendingLeft = 0;
             mainStatus.setText("Ошибка: " + text);
             return;
         }
         markInserted(sent);
-        pendingLeft--;
         saveVault();
         adapter.notifyDataSetChanged();
         if (svcView.getVisibility() == View.VISIBLE) {
             updateSvc();
         }
-        if (pendingLeft > 0) {
-            mainStatus.setText("Вставлено, повтор…");
-            handler.postDelayed(() -> {
-                if (pendingEntry == sent) {
-                    sendPending(sent);
-                }
-            }, REPEAT_DELAY_MS);
-        } else {
-            pendingEntry = null;
-            mainStatus.setText("Готово: вставлен пароль \"" + quickLabel(sent) + "\"");
-        }
+        mainStatus.setText("Готово: вставлен пароль \"" + quickLabel(sent) + "\"");
         if (longView.getVisibility() == View.VISIBLE) {
             updateLong();
             longStatus.setText(mainStatus.getText());
@@ -1055,7 +1025,6 @@ public class MainActivity extends Activity {
         keyHex = null;
         pendingKey = null;
         pendingEntry = null;
-        pendingLeft = 0;
         entries.clear();
         filtered.clear();
         longFiltered.clear();
