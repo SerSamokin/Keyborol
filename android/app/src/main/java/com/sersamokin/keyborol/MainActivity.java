@@ -28,6 +28,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.InputStream;
@@ -41,6 +42,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMS = 102;
     private static final int SCROLL_STEP = 10;
     private static final int LONG_MIN = 64;
+    private static final String[] LONG_SLOTS = {"MB430", "MA255", "BL400"};
 
     private static final String[] BLE_31 = {
             Manifest.permission.BLUETOOTH_SCAN,
@@ -67,10 +69,8 @@ public class MainActivity extends Activity {
     private EntryAdapter adapter;
     private LinearLayout longView;
     private TextView longStatus;
-    private ListView longList;
-    private ArrayAdapter<Entry> longAdapter;
-    private final List<Entry> longFiltered = new ArrayList<>();
-    private Entry longSelected;
+    private final TextView[] slotViews = new TextView[3];
+    private String pendingSlot;
 
     private final List<Entry> entries = new ArrayList<>();
     private final List<Entry> filtered = new ArrayList<>();
@@ -153,7 +153,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.9");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.0");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -375,62 +375,237 @@ public class MainActivity extends Activity {
         longView.setPadding(dp(10), dp(10), dp(10), dp(10));
 
         TextView title = new TextView(this);
-        title.setText("Длинные пароли (от 64 симв.)");
-        title.setTextSize(18);
+        title.setText("Длинные пароли");
+        title.setTextSize(20);
+        title.setGravity(Gravity.CENTER);
         longView.addView(title);
 
         longStatus = new TextView(this);
-        longStatus.setTextSize(14);
+        longStatus.setTextSize(13);
         longView.addView(longStatus);
 
-        longList = new ListView(this);
-        longAdapter = new ArrayAdapter<Entry>(this,
-                android.R.layout.simple_list_item_single_choice, longFiltered);
-        longList.setAdapter(longAdapter);
-        longList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
-        longList.setFastScrollEnabled(true);
-        longList.setVerticalScrollBarEnabled(true);
-        longList.setScrollingCacheEnabled(false);
-        longList.setOnItemClickListener((parent, view, position, id) -> {
-            if (position >= 0 && position < longFiltered.size()) {
-                longSelected = longFiltered.get(position);
-                longList.setItemChecked(position, true);
-                longStatus.setText("Выбрано: " + quickLabel(longSelected));
-            }
-        });
-        longView.addView(longList, new LinearLayout.LayoutParams(
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(box);
+
+        for (int i = 0; i < LONG_SLOTS.length; i++) {
+            final String slot = LONG_SLOTS[i];
+
+            TextView head = new TextView(this);
+            head.setText(slot);
+            head.setTextSize(18);
+            head.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            box.addView(head, marginTop(10));
+
+            TextView value = new TextView(this);
+            value.setTextSize(12);
+            value.setTypeface(android.graphics.Typeface.MONOSPACE);
+            value.setTextIsSelectable(true);
+            slotViews[i] = value;
+            box.addView(value, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout rowA = new LinearLayout(this);
+            rowA.setOrientation(LinearLayout.HORIZONTAL);
+            Button ins = new Button(this);
+            ins.setText("Вставить");
+            ins.setAllCaps(false);
+            ins.setOnClickListener(v -> sendEntry(findSlot(slot)));
+            rowA.addView(ins, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button imp = new Button(this);
+            imp.setText("Импорт из файла");
+            imp.setAllCaps(false);
+            imp.setOnClickListener(v -> pickFileForSlot(slot));
+            rowA.addView(imp, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(rowA, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+            LinearLayout rowB = new LinearLayout(this);
+            rowB.setOrientation(LinearLayout.HORIZONTAL);
+            Button edit = new Button(this);
+            edit.setText("Вставить строку");
+            edit.setAllCaps(false);
+            edit.setOnClickListener(v -> editSlot(slot));
+            rowB.addView(edit, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            Button del = new Button(this);
+            del.setText("Удалить");
+            del.setAllCaps(false);
+            del.setOnClickListener(v -> confirmDeleteSlot(slot));
+            rowB.addView(del, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            box.addView(rowB, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+
+        longView.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        Button ins = new Button(this);
-        ins.setText("Вставить");
-        ins.setAllCaps(false);
-        ins.setOnClickListener(v -> sendEntry(longSelected));
-        row1.addView(ins, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        longView.addView(row1, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        Button manual = new Button(this);
-        manual.setText("Ввести строку");
-        manual.setAllCaps(false);
-        manual.setOnClickListener(v -> showLongDialog());
-        row2.addView(manual, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button back = new Button(this);
         back.setText("Назад");
         back.setAllCaps(false);
         back.setOnClickListener(v -> showMainScreen());
-        row2.addView(back, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        longView.addView(row2, new LinearLayout.LayoutParams(
+        longView.addView(back, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         longView.setVisibility(View.GONE);
         return longView;
+    }
+
+    private Entry findSlot(String title) {
+        for (Entry e : entries) {
+            if (title.equals(e.title)) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSlotTitle(String title) {
+        if (title == null) {
+            return false;
+        }
+        for (String s : LONG_SLOTS) {
+            if (s.equals(title)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void setSlotValue(String title, String password) {
+        Entry e = findSlot(title);
+        if (e == null) {
+            e = new Entry(title, "", password);
+            entries.add(e);
+        } else {
+            e.password = password;
+            e.used = false;
+            e.useCount = 0;
+            e.lastUsed = false;
+        }
+    }
+
+    private void pickFileForSlot(String slot) {
+        pendingSlot = slot;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        externalActivity = true;
+        startActivityForResult(intent, REQ_IMPORT);
+    }
+
+    private void importForSlot(Uri uri, String slot) {
+        String name = displayName(uri);
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        InputStream in = null;
+        try {
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                setMsg("Не удалось открыть файл");
+                return;
+            }
+            List<Entry> parsed;
+            if (lower.endsWith(".xlsx")) {
+                parsed = XlsxParser.parse(in);
+            } else if (lower.endsWith(".txt") || lower.endsWith(".text") || lower.endsWith(".log")) {
+                parsed = TxtParser.parse(in, name);
+            } else {
+                parsed = CsvParser.parse(in);
+            }
+            if (parsed.isEmpty()) {
+                setMsg("В файле не найдено паролей (от 12 символов, только ASCII)");
+                return;
+            }
+            boolean done = false;
+            if (parsed.size() == LONG_SLOTS.length) {
+                boolean allSlots = true;
+                for (Entry e : parsed) {
+                    if (!isSlotTitle(e.title)) {
+                        allSlots = false;
+                    }
+                }
+                if (allSlots) {
+                    for (Entry e : parsed) {
+                        setSlotValue(e.title, e.password);
+                    }
+                    done = true;
+                }
+            }
+            if (!done) {
+                setSlotValue(slot, parsed.get(0).password);
+            }
+            saveVault();
+            refreshList();
+            updateLong();
+            setMsg("Слот " + slot + ": загружено " + parsed.get(0).password.length() + " симв.");
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            setMsg("Ошибка файла: " + msg);
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    private void editSlot(final String slot) {
+        final EditText input = new EditText(this);
+        input.setSingleLine(false);
+        input.setHint("вставьте или введите строку пароля");
+        input.setTextSize(14);
+        Entry cur = findSlot(slot);
+        if (cur != null) {
+            input.setText(cur.password);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(slot + ": вставить строку")
+                .setView(input)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    String v = input.getText().toString().trim();
+                    if (v.isEmpty()) {
+                        setMsg("Пустая строка");
+                        return;
+                    }
+                    for (int i = 0; i < v.length(); i++) {
+                        char c = v.charAt(i);
+                        if (c < 0x20 || c > 0x7E) {
+                            setMsg("В строке есть символы вне ASCII — не поддерживается");
+                            return;
+                        }
+                    }
+                    setSlotValue(slot, v);
+                    saveVault();
+                    refreshList();
+                    updateLong();
+                    setMsg(slot + ": строка сохранена (" + v.length() + " симв.)");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void confirmDeleteSlot(final String slot) {
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить пароль " + slot + "?")
+                .setMessage("Слот будет очищен")
+                .setPositiveButton("Удалить", (d, w) -> {
+                    Entry e = findSlot(slot);
+                    if (e != null) {
+                        entries.remove(e);
+                    }
+                    saveVault();
+                    refreshList();
+                    updateLong();
+                    setMsg(slot + ": удалён");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private LinearLayout.LayoutParams marginTop(int top) {
@@ -461,21 +636,23 @@ public class MainActivity extends Activity {
     }
 
     private void updateLong() {
-        if (longList == null) {
-            return;
-        }
-        longFiltered.clear();
-        for (Entry e : entries) {
-            if (e.password.length() >= LONG_MIN) {
-                longFiltered.add(e);
+        int filled = 0;
+        for (int i = 0; i < LONG_SLOTS.length; i++) {
+            Entry e = findSlot(LONG_SLOTS[i]);
+            TextView tv = slotViews[i];
+            if (tv == null) {
+                continue;
+            }
+            if (e == null || e.password == null || e.password.isEmpty()) {
+                tv.setText("(пусто — «Импорт из файла» или «Вставить строку»)");
+            } else {
+                tv.setText(e.password);
+                filled++;
             }
         }
-        if (longSelected != null && !longFiltered.contains(longSelected)) {
-            longSelected = null;
+        if (longStatus != null) {
+            longStatus.setText("Заполнено слотов: " + filled + " из " + LONG_SLOTS.length);
         }
-        longList.clearChoices();
-        longAdapter.notifyDataSetChanged();
-        longStatus.setText("Длинных паролей: " + longFiltered.size());
     }
 
     private void showService() {
@@ -595,8 +772,8 @@ public class MainActivity extends Activity {
         listView.clearChoices();
         filtered.clear();
         for (Entry e : entries) {
-            if (e.password.length() >= LONG_MIN) {
-                continue; // длинные — в отдельном списке «Длинные»
+            if (isSlotTitle(e.title) || e.password.length() >= LONG_MIN) {
+                continue; // длинные слоты и длинные — в «Длинные»
             }
             boolean hit = query.isEmpty();
             if (!hit && e.title != null && e.title.toLowerCase(Locale.ROOT).contains(query)) {
@@ -928,6 +1105,7 @@ public class MainActivity extends Activity {
     // ---------- импорт ----------
 
     private void pickFile() {
+        pendingSlot = null;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -984,6 +1162,11 @@ public class MainActivity extends Activity {
             int dup = 0;
             int added = 0;
             for (Entry e : imported) {
+                if (isSlotTitle(e.title)) {
+                    setSlotValue(e.title, e.password);
+                    added++;
+                    continue;
+                }
                 if (isDuplicate(e)) {
                     dup++;
                     continue;
@@ -1065,11 +1248,6 @@ public class MainActivity extends Activity {
         pendingEntry = null;
         entries.clear();
         filtered.clear();
-        longFiltered.clear();
-        longSelected = null;
-        if (longAdapter != null) {
-            longAdapter.notifyDataSetChanged();
-        }
         if (adapter != null) {
             adapter.notifyDataSetChanged();
         }
@@ -1109,7 +1287,15 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_IMPORT) {
             externalActivity = false;
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
-                importUri(data.getData());
+                if (pendingSlot != null) {
+                    String slot = pendingSlot;
+                    pendingSlot = null;
+                    importForSlot(data.getData(), slot);
+                } else {
+                    importUri(data.getData());
+                }
+            } else {
+                pendingSlot = null;
             }
         } else if (requestCode == REQ_ENABLE) {
             externalActivity = false;
