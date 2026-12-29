@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
     private TextView mainStatus;
     private TextView svcStatus;
     private TextView svcStats;
+    private TextView svcLog;
+    private final List<String> log = new ArrayList<>();
     private ListView listView;
     private EntryAdapter adapter;
     private LinearLayout longView;
@@ -95,6 +97,7 @@ public class MainActivity extends Activity {
             public void onStatus(String text) {
                 runOnUiThread(() -> {
                     mainStatus.setText(text);
+                    addLog("BLE: " + text);
                     if (svcView != null && svcView.getVisibility() == View.VISIBLE) {
                         updateSvc();
                         svcStatus.setText(text);
@@ -104,12 +107,18 @@ public class MainActivity extends Activity {
 
             @Override
             public void onAck(boolean ok, String text) {
-                runOnUiThread(() -> handleAck(ok, text));
+                runOnUiThread(() -> {
+                    addLog("ACK " + (ok ? "ok" : "fail") + ": " + text);
+                    handleAck(ok, text);
+                });
             }
 
             @Override
             public void onPaired(boolean ok, String text) {
-                runOnUiThread(() -> handlePaired(ok, text));
+                runOnUiThread(() -> {
+                    addLog("PAIR " + (ok ? "ok" : "fail") + ": " + text);
+                    handlePaired(ok, text);
+                });
             }
         });
         setupPinMode();
@@ -144,7 +153,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.7");
+        subtitle.setText("Локальное хранилище паролей • версия 1.3.8");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -315,6 +324,12 @@ public class MainActivity extends Activity {
         svcStats.setTextSize(15);
         svcView.addView(svcStats, marginTop(8));
 
+        svcLog = new TextView(this);
+        svcLog.setTextSize(11);
+        svcLog.setTypeface(android.graphics.Typeface.MONOSPACE);
+        svcLog.setTextColor(Color.DKGRAY);
+        svcView.addView(svcLog, marginTop(8));
+
         Button connect = new Button(this);
         connect.setText("Подключить BLE");
         connect.setAllCaps(false);
@@ -480,6 +495,26 @@ public class MainActivity extends Activity {
                 + "\nУстройство: PasswdStation");
         svcStats.setText("Вставлено паролей: " + insertedCount
                 + "\nЗаписей в базе: " + entries.size());
+        if (svcLog != null) {
+            StringBuilder sb = new StringBuilder();
+            int start = Math.max(0, log.size() - 12);
+            for (int i = start; i < log.size(); i++) {
+                sb.append(log.get(i)).append('\n');
+            }
+            svcLog.setText(sb.toString());
+        }
+    }
+
+    private void addLog(String text) {
+        String t = new java.text.SimpleDateFormat("HH:mm:ss", Locale.ROOT)
+                .format(new java.util.Date());
+        log.add(t + " " + text);
+        while (log.size() > 100) {
+            log.remove(0);
+        }
+        if (svcLog != null && svcView != null && svcView.getVisibility() == View.VISIBLE) {
+            updateSvc();
+        }
     }
 
     // ---------- PIN ----------
@@ -612,6 +647,7 @@ public class MainActivity extends Activity {
     }
 
     private void insertSelected() {
+        addLog("Вставить: " + (selected == null ? "запись не выбрана" : quickLabel(selected)));
         sendEntry(selected);
     }
 
@@ -674,6 +710,7 @@ public class MainActivity extends Activity {
         }
         Entry temp = new Entry("Длинный пароль", "", pwd);
         pendingEntry = temp;
+        addLog("Ручной ввод: " + pwd.length() + " симв.");
         setMsg("Отправка " + pwd.length() + " симв.…");
         sendPending(temp);
     }
@@ -704,6 +741,7 @@ public class MainActivity extends Activity {
         markInserted(sent);
         saveVault();
         adapter.notifyDataSetChanged();
+        addLog("Вставлено: " + quickLabel(sent));
         if (svcView.getVisibility() == View.VISIBLE) {
             updateSvc();
         }
