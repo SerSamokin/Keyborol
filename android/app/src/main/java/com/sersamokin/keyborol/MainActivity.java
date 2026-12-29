@@ -41,6 +41,7 @@ public class MainActivity extends Activity {
     private static final int REQ_PERMS = 102;
     private static final long REPEAT_DELAY_MS = 700;
     private static final int SCROLL_STEP = 10;
+    private static final int LONG_MIN = 64;
 
     private static final String[] BLE_31 = {
             Manifest.permission.BLUETOOTH_SCAN,
@@ -63,6 +64,12 @@ public class MainActivity extends Activity {
     private TextView svcStats;
     private ListView listView;
     private EntryAdapter adapter;
+    private LinearLayout longView;
+    private TextView longStatus;
+    private ListView longList;
+    private ArrayAdapter<Entry> longAdapter;
+    private final List<Entry> longFiltered = new ArrayList<>();
+    private Entry longSelected;
 
     private final List<Entry> entries = new ArrayList<>();
     private final List<Entry> filtered = new ArrayList<>();
@@ -120,6 +127,8 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(buildSvcView(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(buildLongView(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         return root;
     }
 
@@ -137,7 +146,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.4");
+        subtitle.setText("Локальное хранилище паролей • версия 1.3.5");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -262,9 +271,9 @@ public class MainActivity extends Activity {
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         Button longButton = new Button(this);
-        longButton.setText("Длинный…");
+        longButton.setText("Длинные");
         longButton.setAllCaps(false);
-        longButton.setOnClickListener(v -> showLongDialog());
+        longButton.setOnClickListener(v -> showLongScreen());
         row2.addView(longButton, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button lockButton = new Button(this);
@@ -353,6 +362,76 @@ public class MainActivity extends Activity {
         return svcView;
     }
 
+    private View buildLongView() {
+        longView = new LinearLayout(this);
+        longView.setOrientation(LinearLayout.VERTICAL);
+        longView.setPadding(dp(10), dp(10), dp(10), dp(10));
+
+        TextView title = new TextView(this);
+        title.setText("Длинные пароли (от 64 симв.)");
+        title.setTextSize(18);
+        longView.addView(title);
+
+        longStatus = new TextView(this);
+        longStatus.setTextSize(14);
+        longView.addView(longStatus);
+
+        longList = new ListView(this);
+        longAdapter = new ArrayAdapter<Entry>(this,
+                android.R.layout.simple_list_item_single_choice, longFiltered);
+        longList.setAdapter(longAdapter);
+        longList.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        longList.setFastScrollEnabled(true);
+        longList.setVerticalScrollBarEnabled(true);
+        longList.setScrollingCacheEnabled(false);
+        longList.setOnItemClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < longFiltered.size()) {
+                longSelected = longFiltered.get(position);
+                longList.setItemChecked(position, true);
+                longStatus.setText("Выбрано: " + quickLabel(longSelected));
+            }
+        });
+        longView.addView(longList, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        Button ins = new Button(this);
+        ins.setText("Вставить");
+        ins.setAllCaps(false);
+        ins.setOnClickListener(v -> sendEntry(longSelected, false));
+        row1.addView(ins, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button ins2 = new Button(this);
+        ins2.setText("Вставить ×2");
+        ins2.setAllCaps(false);
+        ins2.setOnClickListener(v -> sendEntry(longSelected, true));
+        row1.addView(ins2, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        longView.addView(row1, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        Button manual = new Button(this);
+        manual.setText("Ввести строку");
+        manual.setAllCaps(false);
+        manual.setOnClickListener(v -> showLongDialog());
+        row2.addView(manual, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Button back = new Button(this);
+        back.setText("Назад");
+        back.setAllCaps(false);
+        back.setOnClickListener(v -> showMainScreen());
+        row2.addView(back, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        longView.addView(row2, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        longView.setVisibility(View.GONE);
+        return longView;
+    }
+
     private LinearLayout.LayoutParams marginTop(int top) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -368,7 +447,34 @@ public class MainActivity extends Activity {
 
     private void showMainScreen() {
         svcView.setVisibility(View.GONE);
+        longView.setVisibility(View.GONE);
         mainView.setVisibility(View.VISIBLE);
+        updateLong();
+    }
+
+    private void showLongScreen() {
+        mainView.setVisibility(View.GONE);
+        svcView.setVisibility(View.GONE);
+        updateLong();
+        longView.setVisibility(View.VISIBLE);
+    }
+
+    private void updateLong() {
+        if (longList == null) {
+            return;
+        }
+        longFiltered.clear();
+        for (Entry e : entries) {
+            if (e.password.length() >= LONG_MIN) {
+                longFiltered.add(e);
+            }
+        }
+        if (longSelected != null && !longFiltered.contains(longSelected)) {
+            longSelected = null;
+        }
+        longList.clearChoices();
+        longAdapter.notifyDataSetChanged();
+        longStatus.setText("Длинных паролей: " + longFiltered.size());
     }
 
     private void showService() {
@@ -397,6 +503,7 @@ public class MainActivity extends Activity {
         pinView.setVisibility(View.VISIBLE);
         mainView.setVisibility(View.GONE);
         svcView.setVisibility(View.GONE);
+        longView.setVisibility(View.GONE);
         confirmEdit.setVisibility(exists ? View.GONE : View.VISIBLE);
         pinButton.setText(exists ? "Разблокировать" : "Создать хранилище");
         pinStatus.setText(exists ? "" : "Задайте PIN (минимум 6 цифр)");
@@ -443,12 +550,14 @@ public class MainActivity extends Activity {
     private void showMain() {
         pinView.setVisibility(View.GONE);
         svcView.setVisibility(View.GONE);
+        longView.setVisibility(View.GONE);
         mainView.setVisibility(View.VISIBLE);
         pinEdit.setText("");
         confirmEdit.setText("");
         searchEdit.setText("");
         selected = null;
         refreshList();
+        updateLong();
         mainStatus.setText("Записей: " + entries.size()
                 + (keyHex == null ? " • устройство не привязано" : " • устройство привязано"));
     }
@@ -465,6 +574,9 @@ public class MainActivity extends Activity {
         listView.clearChoices();
         filtered.clear();
         for (Entry e : entries) {
+            if (e.password.length() >= LONG_MIN) {
+                continue; // длинные — в отдельном списке «Длинные»
+            }
             boolean hit = query.isEmpty();
             if (!hit && e.title != null && e.title.toLowerCase(Locale.ROOT).contains(query)) {
                 hit = true;
@@ -514,31 +626,42 @@ public class MainActivity extends Activity {
     }
 
     private void insertSelected(boolean twice) {
+        sendEntry(selected, twice);
+    }
+
+    private void setMsg(String text) {
+        mainStatus.setText(text);
+        if (longView != null && longView.getVisibility() == View.VISIBLE) {
+            longStatus.setText(text);
+        }
+    }
+
+    private void sendEntry(Entry e, boolean twice) {
         if (pendingEntry != null) {
-            mainStatus.setText("Подождите завершения вставки");
+            setMsg("Подождите завершения вставки");
             return;
         }
-        if (selected == null) {
-            mainStatus.setText("Сначала выберите запись в списке");
+        if (e == null) {
+            setMsg("Сначала выберите запись в списке");
             return;
         }
         if (keyHex == null) {
-            mainStatus.setText("Устройство не привязано: Меню → Привязать");
+            setMsg("Устройство не привязано: Меню → Привязать");
             return;
         }
         if (ble == null || !ble.isConnected()) {
-            mainStatus.setText("Нет подключения BLE: Меню → Подключить BLE");
+            setMsg("Нет подключения BLE: Меню → Подключить BLE");
             return;
         }
-        String err = asciiError(selected.password);
+        String err = asciiError(e.password);
         if (err != null) {
-            mainStatus.setText(err);
+            setMsg(err);
             return;
         }
-        pendingEntry = selected;
+        pendingEntry = e;
         pendingLeft = twice ? 2 : 1;
-        mainStatus.setText("Отправка (" + selected.password.length() + " симв.)…");
-        sendPending(selected);
+        setMsg("Отправка (" + e.password.length() + " симв.)…");
+        sendPending(e);
     }
 
     private void sendManual(String raw) {
@@ -614,6 +737,10 @@ public class MainActivity extends Activity {
         } else {
             pendingEntry = null;
             mainStatus.setText("Готово: вставлен пароль \"" + quickLabel(sent) + "\"");
+        }
+        if (longView.getVisibility() == View.VISIBLE) {
+            updateLong();
+            longStatus.setText(mainStatus.getText());
         }
     }
 
@@ -850,10 +977,18 @@ public class MainActivity extends Activity {
             }
             saveVault();
             refreshList();
+            updateLong();
             if (imported.isEmpty()) {
                 mainStatus.setText("В файле не найдено паролей длиной от 12 символов");
             } else {
+                int longCnt = 0;
+                for (Entry x : entries) {
+                    if (x.password.length() >= LONG_MIN) {
+                        longCnt++;
+                    }
+                }
                 mainStatus.setText("Импортировано: " + added
+                        + (longCnt > 0 ? " (длинных: " + longCnt + ")" : "")
                         + (dup > 0 ? ", дублей пропущено: " + dup : ""));
             }
         } catch (Exception e) {
@@ -915,6 +1050,11 @@ public class MainActivity extends Activity {
         pendingLeft = 0;
         entries.clear();
         filtered.clear();
+        longFiltered.clear();
+        longSelected = null;
+        if (longAdapter != null) {
+            longAdapter.notifyDataSetChanged();
+        }
         if (adapter != null) {
             adapter.notifyDataSetChanged();
         }
@@ -974,7 +1114,8 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         boolean visible = (mainView != null && mainView.getVisibility() == View.VISIBLE)
-                || (svcView != null && svcView.getVisibility() == View.VISIBLE);
+                || (svcView != null && svcView.getVisibility() == View.VISIBLE)
+                || (longView != null && longView.getVisibility() == View.VISIBLE);
         if (visible && !externalActivity) {
             lock();
         }
@@ -992,6 +1133,10 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (svcView != null && svcView.getVisibility() == View.VISIBLE) {
+            showMainScreen();
+            return;
+        }
+        if (longView != null && longView.getVisibility() == View.VISIBLE) {
             showMainScreen();
             return;
         }

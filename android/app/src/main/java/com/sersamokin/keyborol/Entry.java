@@ -16,4 +16,11 @@ public class Entry {
         this.username = username;
         this.password = password;
     }
+
+    @Override
+    public String toString() {
+        String t = title == null ? "" : title;
+        return (used ? "✓ " : (lastUsed ? "▶ " : "")) + t
+                + " (" + (password == null ? 0 : password.length()) + " симв.)";
+    }
 }
