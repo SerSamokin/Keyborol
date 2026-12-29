@@ -146,7 +146,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.5");
+        subtitle.setText("Локальное хранилище паролей • версия 1.3.6");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -199,7 +199,7 @@ public class MainActivity extends Activity {
         top.addView(menuButton);
 
         Button importButton = new Button(this);
-        importButton.setText("Excel");
+        importButton.setText("Импорт");
         importButton.setAllCaps(false);
         importButton.setOnClickListener(v -> pickFile());
         top.addView(importButton);
@@ -956,6 +956,7 @@ public class MainActivity extends Activity {
             return;
         }
         boolean xlsx = lower.endsWith(".xlsx");
+        boolean txt = lower.endsWith(".txt") || lower.endsWith(".text") || lower.endsWith(".log");
         InputStream in = null;
         try {
             in = getContentResolver().openInputStream(uri);
@@ -964,7 +965,14 @@ public class MainActivity extends Activity {
                 return;
             }
             mainStatus.setText("Читаю " + name + "…");
-            List<Entry> imported = xlsx ? XlsxParser.parse(in) : CsvParser.parse(in);
+            List<Entry> imported;
+            if (xlsx) {
+                imported = XlsxParser.parse(in);
+            } else if (txt) {
+                imported = TxtParser.parse(in, name);
+            } else {
+                imported = CsvParser.parse(in);
+            }
             int dup = 0;
             int added = 0;
             for (Entry e : imported) {
