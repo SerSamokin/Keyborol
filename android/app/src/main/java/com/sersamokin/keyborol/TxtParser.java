@@ -7,8 +7,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Текстовый файл с длинными паролями: одна строка — один пароль (или «название: пароль»). */
+/**
+ * Текстовый файл с длинными паролями. Поддерживаются форматы:
+ *   «название: пароль» (или «=», таб) в одной строке;
+ *   название отдельной строкой, пароль — следующей строкой;
+ *   просто строки-пароли (первые три получают имена MB430, MA255, BL400).
+ */
 public final class TxtParser {
+    private static final String[] LONG_NAMES = {"MB430", "MA255", "BL400"};
+
     private TxtParser() {
     }
 
@@ -35,7 +42,7 @@ public final class TxtParser {
 
         List<Entry> result = new ArrayList<>();
         String[] lines = text.split("\r\n|\n|\r");
-        int num = 0;
+        String pendingTitle = null;
         for (String raw : lines) {
             String line = raw.trim();
             if (line.isEmpty()) {
@@ -60,15 +67,30 @@ public final class TxtParser {
                     pwd = tail;
                 }
             }
-            if (pwd.length() < CsvParser.MIN_PASSWORD || pwd.length() > CsvParser.MAX_PASSWORD) {
+            boolean parseable = pwd.length() >= CsvParser.MIN_PASSWORD
+                    && pwd.length() <= CsvParser.MAX_PASSWORD && isAscii(pwd);
+            if (!parseable) {
+                // короткая строка — возможно, название для следующей строки
+                if (pendingTitle == null && looksLikeName(line)) {
+                    pendingTitle = line;
+                }
                 continue;
             }
-            if (!isAscii(pwd)) {
-                continue;
+            if (pwd == line && title.isEmpty()) {
+                if (pendingTitle != null) {
+                    title = pendingTitle;
+                    pendingTitle = null;
+                }
+            } else {
+                pendingTitle = null;
             }
-            num++;
             if (title.isEmpty()) {
-                title = baseName.isEmpty() ? ("Длинный " + num) : baseName;
+                int idx = result.size();
+                if (idx < LONG_NAMES.length) {
+                    title = LONG_NAMES[idx];
+                } else {
+                    title = baseName.isEmpty() ? ("Длинный " + (idx + 1)) : baseName;
+                }
             }
             result.add(new Entry(title, "", pwd));
         }
