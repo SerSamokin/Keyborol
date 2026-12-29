@@ -67,8 +67,25 @@ jobs:
           git commit -m "ci log" || true
           git push -f origin HEAD:ci-logs
 
+      - name: Подготовить APK
+        run: |
+          SRC=build_src/Keyborol/app/build/outputs/apk/debug/app-debug.apk
+          mkdir -p out
+          cp "$SRC" out/keyborol.apk
+          sha256sum out/keyborol.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Keyborol-debug-apk
-          path: build_src/Keyborol/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: warn
+          path: out/keyborol.apk
+          if-no-files-found: error
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.1
+          name: Keyborol 1.1
+          body: |
+            Keyborol 1.1 (debug APK): локальное хранилище паролей на телефоне,
+            передача выбранного пароля по BLE (Nordic UART Service) на устройство ввода.
+          files: out/keyborol.apk
+          fail_on_unmatched_files: true
