@@ -39,7 +39,21 @@ jobs:
       - name: Build debug APK
         run: |
           set -o pipefail
-          unzip -q Keyborol.zip -d build_src
+          python3 - <<'EOF'
+          import os, zipfile
+          z = zipfile.ZipFile("Keyborol.zip")
+          root = os.path.join("build_src", "Keyborol")
+          for i in z.infolist():
+              name = i.filename.replace("\\", "/")
+              if name.endswith("/"):
+                  continue
+              rel = name.split("/", 1)[1] if name.startswith("Keyborol/") else name
+              p = os.path.join(root, rel)
+              os.makedirs(os.path.dirname(p), exist_ok=True)
+              with open(p, "wb") as f:
+                  f.write(z.read(i.filename))
+          print("extracted", len(z.infolist()), "entries")
+          EOF
           cd build_src/Keyborol
           gradle --no-daemon assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
