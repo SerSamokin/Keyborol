@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - "android/**"
       - "Keyborol.zip"
       - ".github/workflows/build.yml"
 
@@ -39,22 +40,7 @@ jobs:
       - name: Build debug APK
         run: |
           set -o pipefail
-          python3 - <<'EOF'
-          import os, zipfile
-          z = zipfile.ZipFile("Keyborol.zip")
-          root = os.path.join("build_src", "Keyborol")
-          for i in z.infolist():
-              name = i.filename.replace("\\", "/")
-              if name.endswith("/"):
-                  continue
-              rel = name.split("/", 1)[1] if name.startswith("Keyborol/") else name
-              p = os.path.join(root, rel)
-              os.makedirs(os.path.dirname(p), exist_ok=True)
-              with open(p, "wb") as f:
-                  f.write(z.read(i.filename))
-          print("extracted", len(z.infolist()), "entries")
-          EOF
-          cd build_src/Keyborol
+          cd android
           gradle --no-daemon assembleDebug 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Закоммитить лог при ошибке
@@ -69,7 +55,7 @@ jobs:
 
       - name: Подготовить APK
         run: |
-          SRC=build_src/Keyborol/app/build/outputs/apk/debug/app-debug.apk
+          SRC=android/app/build/outputs/apk/debug/app-debug.apk
           mkdir -p out
           cp "$SRC" out/keyborol.apk
           sha256sum out/keyborol.apk
@@ -82,10 +68,11 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1
-          name: Keyborol 1.1
+          tag_name: v1.2
+          name: Keyborol 1.2
           body: |
-            Keyborol 1.1 (debug APK): локальное хранилище паролей на телефоне,
-            передача выбранного пароля по BLE (Nordic UART Service) на устройство ввода.
+            Keyborol 1.2 (debug APK): протокол 2 — пароль шифруется AES-256-GCM
+            на общем ключе, взаимная аутентификация HMAC-SHA256, привязка кнопкой
+            на устройстве. Открытым текстом пароль по воздуху не идёт.
           files: out/keyborol.apk
           fail_on_unmatched_files: true
