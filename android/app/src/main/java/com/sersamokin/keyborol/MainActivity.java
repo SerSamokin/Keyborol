@@ -74,6 +74,7 @@ public class MainActivity extends Activity {
     private String keyHex;
     private String pendingKey;
     private long insertedCount;
+    private int pendingAction;
     private BleManager ble;
     private boolean externalActivity;
     private final Handler handler = new Handler();
@@ -136,7 +137,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.2");
+        subtitle.setText("Локальное хранилище паролей • версия 1.3.3");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -674,14 +675,20 @@ public class MainActivity extends Activity {
     }
 
     private void startBle() {
+        pendingAction = 1;
         if (!ensureBlePermissions()) {
             return;
         }
+        doConnect();
+    }
+
+    private void doConnect() {
         if (ble == null) {
             return;
         }
         if (!ble.isBluetoothEnabled()) {
-            mainStatus.setText("Включите Bluetooth и нажмите ещё раз");
+            externalActivity = true;
+            startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE);
             return;
         }
         if (keyHex == null) {
@@ -691,17 +698,24 @@ public class MainActivity extends Activity {
         ble.setPairing(false);
         ble.setKey(Crypto.unhex(keyHex));
         ble.startScan();
+        scheduleNotFound();
     }
 
     private void startPair() {
+        pendingAction = 2;
         if (!ensureBlePermissions()) {
             return;
         }
+        doPair();
+    }
+
+    private void doPair() {
         if (ble == null) {
             return;
         }
         if (!ble.isBluetoothEnabled()) {
-            mainStatus.setText("Включите Bluetooth и нажмите «Привязать» ещё раз");
+            externalActivity = true;
+            startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE);
             return;
         }
         pendingKey = Crypto.hex(Crypto.random(32));
@@ -710,6 +724,18 @@ public class MainActivity extends Activity {
         ble.setPairing(true);
         ble.startScan();
         mainStatus.setText("Удерживайте кнопку на ESP32 3 с (LED мигает) — идёт привязка…");
+        scheduleNotFound();
+    }
+
+    private void scheduleNotFound() {
+        handler.postDelayed(() -> {
+            if (ble != null && !ble.isBusy()) {
+                mainStatus.setText("PasswdStation не найдено: ESP32 включён? LED мигает после 3 с удержания кнопки?");
+                if (svcStatus != null && svcView.getVisibility() == View.VISIBLE) {
+                    svcStatus.setText("Устройство PasswdStation не найдено");
+                }
+            }
+        }, 12000);
     }
 
     // ---------- импорт ----------
@@ -859,7 +885,11 @@ public class MainActivity extends Activity {
                 }
             }
             if (all) {
-                mainStatus.setText("Разрешения BLE выданы — нажмите «Подключить BLE»");
+                if (pendingAction == 2) {
+                    startPair();
+                } else if (pendingAction == 1) {
+                    startBle();
+                }
             } else {
                 mainStatus.setText("Нет разрешения для BLE");
             }
@@ -877,7 +907,11 @@ public class MainActivity extends Activity {
         } else if (requestCode == REQ_ENABLE) {
             externalActivity = false;
             if (resultCode == RESULT_OK) {
-                startBle();
+                if (pendingAction == 2) {
+                    doPair();
+                } else {
+                    doConnect();
+                }
             } else {
                 mainStatus.setText("Bluetooth выключен");
             }

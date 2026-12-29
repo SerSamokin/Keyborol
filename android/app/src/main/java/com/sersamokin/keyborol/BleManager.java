@@ -100,6 +100,11 @@ public final class BleManager {
         return state == ST_READY;
     }
 
+    /** Идёт подключение, привязка или handshake (ещё не готово, но процесс живой). */
+    public boolean isBusy() {
+        return state != ST_IDLE || connecting || gatt != null;
+    }
+
     public void startScan() {
         if (adapter == null) {
             status("Bluetooth не поддерживается");
@@ -115,18 +120,14 @@ public final class BleManager {
             status("Сканер BLE недоступен");
             return;
         }
-        ScanFilter filter = new ScanFilter.Builder()
-                .setServiceUuid(new ParcelUuid(SERVICE))
-                .build();
         ScanSettings settings = new ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
                 .build();
-        List<ScanFilter> filters = new ArrayList<>();
-        filters.add(filter);
         try {
             scanning = true;
             status("Поиск PasswdStation...");
-            scanner.startScan(filters, settings, scanCallback);
+            // без фильтра по UUID: не все прошивки кладут service UUID в рекламу
+            scanner.startScan(null, settings, scanCallback);
         } catch (SecurityException e) {
             scanning = false;
             status("Нет разрешения на сканирование BLE");
@@ -328,11 +329,14 @@ public final class BleManager {
             if (device == null) {
                 return;
             }
-            String name;
+            String name = null;
             try {
                 name = device.getName();
             } catch (SecurityException e) {
                 return;
+            }
+            if (name == null && result.getScanRecord() != null) {
+                name = result.getScanRecord().getDeviceName();
             }
             if (name != null && name.contains("PasswdStation")) {
                 stopScan();
