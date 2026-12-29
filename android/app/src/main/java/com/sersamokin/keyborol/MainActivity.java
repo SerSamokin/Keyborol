@@ -137,7 +137,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.3.3");
+        subtitle.setText("Локальное хранилище паролей • версия 1.3.4");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -231,6 +231,13 @@ public class MainActivity extends Activity {
                 listView.setItemChecked(position, true);
                 mainStatus.setText("Выбрано: " + quickLabel(selected));
             }
+        });
+        listView.setOnItemLongClickListener((parent, view, position, id) -> {
+            if (position >= 0 && position < filtered.size()) {
+                confirmDelete(filtered.get(position));
+                return true;
+            }
+            return false;
         });
         mainView.addView(listView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -329,6 +336,12 @@ public class MainActivity extends Activity {
             mainStatus.setText("Счётчик вставок сброшен");
         });
         svcView.addView(reset);
+
+        Button clear = new Button(this);
+        clear.setText("Удалить все пароли (очистить базу)");
+        clear.setAllCaps(false);
+        clear.setOnClickListener(v -> confirmClearAll());
+        svcView.addView(clear);
 
         Button back = new Button(this);
         back.setText("Назад");
@@ -620,6 +633,45 @@ public class MainActivity extends Activity {
         e.useCount++;
         insertedCount++;
         lastEntry = e;
+    }
+
+    private void confirmDelete(final Entry e) {
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить запись?")
+                .setMessage(quickLabel(e))
+                .setPositiveButton("Удалить", (d, w) -> deleteEntry(e))
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void deleteEntry(Entry e) {
+        entries.remove(e);
+        if (selected == e) {
+            selected = null;
+        }
+        if (lastEntry == e) {
+            lastEntry = null;
+        }
+        saveVault();
+        refreshList();
+        mainStatus.setText("Удалено: " + quickLabel(e));
+    }
+
+    private void confirmClearAll() {
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить все пароли?")
+                .setMessage("Записей: " + entries.size() + ". Отменить будет нельзя.")
+                .setPositiveButton("Удалить все", (d, w) -> {
+                    entries.clear();
+                    selected = null;
+                    lastEntry = null;
+                    saveVault();
+                    refreshList();
+                    updateSvc();
+                    mainStatus.setText("База очищена");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private void showLongDialog() {
