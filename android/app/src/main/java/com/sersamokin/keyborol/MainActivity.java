@@ -396,7 +396,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.5");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.6");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -1185,12 +1185,7 @@ public class MainActivity extends Activity {
     }
 
     private void markInserted(Entry e) {
-        if (lastEntry != null && lastEntry != e) {
-            lastEntry.used = true;
-        }
-        if (lastEntry == e) {
-            e.used = true;
-        }
+        e.used = true;
         for (Entry x : entries) {
             if (x != e && x.lastUsed) {
                 x.lastUsed = false;
