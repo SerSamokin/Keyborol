@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private int btnColor = 0xFF3F72D8;
     private int textOnBg = 0xFF000000;
     private static final int[][] COLOR_PRESETS = {
+            {0xFF000000, 0xFF43A047},
             {0xFFFFFFFF, 0xFF3F72D8},
             {0xFFF0F0F0, 0xFF2E7D32},
             {0xFF1E1E1E, 0xFFE08000},
@@ -93,6 +94,7 @@ public class MainActivity extends Activity {
             {0xFFE8F0FF, 0xFF7B1FA2},
     };
     private static final String[] COLOR_NAMES = {
+            "Чёрный фон, зелёные кнопки",
             "Белый фон, синие кнопки",
             "Светло-серый фон, зелёные кнопки",
             "Тёмный фон, оранжевые кнопки",
@@ -364,7 +366,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.3");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.4");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
