@@ -81,6 +81,24 @@ public class MainActivity extends Activity {
     private long progressStart;
     private long progressEstimate;
     private boolean sending;
+    private ViewGroup rootView;
+    private int bgColor = 0xFFFFFFFF;
+    private int btnColor = 0xFF3F72D8;
+    private int textOnBg = 0xFF000000;
+    private static final int[][] COLOR_PRESETS = {
+            {0xFFFFFFFF, 0xFF3F72D8},
+            {0xFFF0F0F0, 0xFF2E7D32},
+            {0xFF1E1E1E, 0xFFE08000},
+            {0xFF000000, 0xFF6A6A6A},
+            {0xFFE8F0FF, 0xFF7B1FA2},
+    };
+    private static final String[] COLOR_NAMES = {
+            "Белый фон, синие кнопки",
+            "Светло-серый фон, зелёные кнопки",
+            "Тёмный фон, оранжевые кнопки",
+            "Чёрный фон, серые кнопки",
+            "Голубой фон, фиолетовые кнопки",
+    };
 
     private final List<Entry> entries = new ArrayList<>();
     private final List<Entry> filtered = new ArrayList<>();
@@ -102,6 +120,7 @@ public class MainActivity extends Activity {
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
                 WindowManager.LayoutParams.FLAG_SECURE);
         setContentView(buildUi());
+        applyColors();
         ble = new BleManager(this, new BleManager.Listener() {
             @Override
             public void onStatus(String text) {
@@ -139,6 +158,7 @@ public class MainActivity extends Activity {
 
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.addView(buildPinView(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(buildMainView(), new FrameLayout.LayoutParams(
@@ -226,6 +246,78 @@ public class MainActivity extends Activity {
         }
     }
 
+    private Button bigButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(18);
+        b.setMinHeight(dp(60));
+        b.setPadding(dp(8), dp(12), dp(8), dp(12));
+        return b;
+    }
+
+    private static double lum(int c) {
+        return (0.299 * Color.red(c) + 0.587 * Color.green(c) + 0.114 * Color.blue(c)) / 255.0;
+    }
+
+    private void applyColors() {
+        android.content.SharedPreferences sp = getSharedPreferences("kb_ui", MODE_PRIVATE);
+        bgColor = sp.getInt("bg", COLOR_PRESETS[0][0]);
+        btnColor = sp.getInt("btn", COLOR_PRESETS[0][1]);
+        textOnBg = lum(bgColor) > 0.55 ? 0xFF000000 : 0xFFFFFFFF;
+        int textBtn = lum(btnColor) > 0.55 ? 0xFF000000 : 0xFFFFFFFF;
+        if (rootView != null) {
+            rootView.setBackgroundColor(bgColor);
+            paintTree(rootView, textBtn);
+        }
+        if (adapter != null) {
+            adapter.notifyDataSetChanged();
+        }
+        updateIndicator();
+    }
+
+    private void paintTree(View v, int textBtn) {
+        if (v instanceof Button) {
+            v.setBackgroundColor(btnColor);
+            ((Button) v).setTextColor(textBtn);
+        } else if (v instanceof TextView) {
+            ((TextView) v).setTextColor(textOnBg);
+        } else if (v instanceof LinearLayout || v instanceof FrameLayout
+                || v instanceof ScrollView || v instanceof ListView) {
+            v.setBackgroundColor(bgColor);
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                paintTree(g.getChildAt(i), textBtn);
+            }
+        }
+    }
+
+    private void showColorDialog() {
+        final android.content.SharedPreferences sp = getSharedPreferences("kb_ui", MODE_PRIVATE);
+        int bg = sp.getInt("bg", COLOR_PRESETS[0][0]);
+        int btn = sp.getInt("btn", COLOR_PRESETS[0][1]);
+        int cur = 0;
+        for (int i = 0; i < COLOR_PRESETS.length; i++) {
+            if (COLOR_PRESETS[i][0] == bg && COLOR_PRESETS[i][1] == btn) {
+                cur = i;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Цвета")
+                .setSingleChoiceItems(COLOR_NAMES, cur, (d, which) -> {
+                    sp.edit()
+                            .putInt("bg", COLOR_PRESETS[which][0])
+                            .putInt("btn", COLOR_PRESETS[which][1])
+                            .apply();
+                    applyColors();
+                    d.dismiss();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
     private TextView makeIndicator() {
         TextView v = new TextView(this);
         v.setText("●");
@@ -272,7 +364,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.2");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.3");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -342,23 +434,6 @@ public class MainActivity extends Activity {
         mainStatus.setTextSize(14);
         mainView.addView(mainStatus);
 
-        LinearLayout scrollRow = new LinearLayout(this);
-        scrollRow.setOrientation(LinearLayout.HORIZONTAL);
-        Button up = new Button(this);
-        up.setText("▲ Вверх");
-        up.setAllCaps(false);
-        up.setOnClickListener(v -> scrollBy(-SCROLL_STEP));
-        scrollRow.addView(up, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button down = new Button(this);
-        down.setText("▼ Вниз");
-        down.setAllCaps(false);
-        down.setOnClickListener(v -> scrollBy(SCROLL_STEP));
-        scrollRow.addView(down, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        mainView.addView(scrollRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
         listView = new ListView(this);
         adapter = new EntryAdapter();
         listView.setAdapter(adapter);
@@ -385,9 +460,7 @@ public class MainActivity extends Activity {
 
         LinearLayout row1 = new LinearLayout(this);
         row1.setOrientation(LinearLayout.HORIZONTAL);
-        Button insert = new Button(this);
-        insert.setText("Вставить");
-        insert.setAllCaps(false);
+        Button insert = bigButton("Вставить");
         insert.setOnClickListener(v -> insertSelected());
         row1.addView(insert, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -487,6 +560,12 @@ public class MainActivity extends Activity {
         clear.setOnClickListener(v -> confirmClearAll());
         svcView.addView(clear);
 
+        Button colors = new Button(this);
+        colors.setText("Цвета (фон и кнопки)");
+        colors.setAllCaps(false);
+        colors.setOnClickListener(v -> showColorDialog());
+        svcView.addView(colors, marginTop(12));
+
         Button back = new Button(this);
         back.setText("Назад");
         back.setAllCaps(false);
@@ -539,9 +618,7 @@ public class MainActivity extends Activity {
 
             LinearLayout rowA = new LinearLayout(this);
             rowA.setOrientation(LinearLayout.HORIZONTAL);
-            Button ins = new Button(this);
-            ins.setText("Вставить");
-            ins.setAllCaps(false);
+            Button ins = bigButton("Вставить");
             ins.setOnClickListener(v -> sendEntry(findSlot(slot)));
             rowA.addView(ins, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1511,7 +1588,7 @@ public class MainActivity extends Activity {
                     text.setTextColor(Color.BLACK);
                 } else {
                     text.setBackgroundColor(Color.TRANSPARENT);
-                    text.setTextColor(e.used ? Color.GRAY : Color.BLACK);
+                    text.setTextColor(e.used ? (lum(bgColor) > 0.55 ? Color.GRAY : Color.LTGRAY) : textOnBg);
                 }
             }
             return view;
