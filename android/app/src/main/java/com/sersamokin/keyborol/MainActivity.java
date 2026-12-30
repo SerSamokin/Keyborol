@@ -71,6 +71,8 @@ public class MainActivity extends Activity {
     private TextView longStatus;
     private final TextView[] slotViews = new TextView[3];
     private String pendingSlot;
+    private final List<TextView> indicators = new ArrayList<>();
+    private long lastAutoConnect;
 
     private final List<Entry> entries = new ArrayList<>();
     private final List<Entry> filtered = new ArrayList<>();
@@ -98,6 +100,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     mainStatus.setText(text);
                     addLog("BLE: " + text);
+                    updateIndicator();
                     if (svcView != null && svcView.getVisibility() == View.VISIBLE) {
                         updateSvc();
                         svcStatus.setText(text);
@@ -139,6 +142,38 @@ public class MainActivity extends Activity {
         return root;
     }
 
+    private TextView makeIndicator() {
+        TextView v = new TextView(this);
+        v.setText("●");
+        v.setTextSize(20);
+        v.setTextColor(Color.rgb(210, 0, 0));
+        v.setContentDescription("BLE");
+        indicators.add(v);
+        return v;
+    }
+
+    private void updateIndicator() {
+        boolean on = ble != null && ble.isConnected();
+        int color = on ? Color.rgb(0, 170, 0) : Color.rgb(210, 0, 0);
+        for (TextView v : indicators) {
+            if (v != null) {
+                v.setTextColor(color);
+            }
+        }
+    }
+
+    private void maybeReconnect() {
+        if (keyHex == null || ble == null || ble.isConnected() || ble.isBusy()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastAutoConnect < 5000) {
+            return;
+        }
+        lastAutoConnect = now;
+        startBle();
+    }
+
     private View buildPinView() {
         pinView = new LinearLayout(this);
         pinView.setOrientation(LinearLayout.VERTICAL);
@@ -153,10 +188,14 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.0");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.1");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
+
+        TextView indPin = makeIndicator();
+        indPin.setGravity(Gravity.CENTER);
+        pinView.addView(indPin, marginTop(6));
 
         pinEdit = new EditText(this);
         pinEdit.setHint("PIN");
@@ -198,6 +237,8 @@ public class MainActivity extends Activity {
         searchEdit.setTextSize(16);
         top.addView(searchEdit, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        top.addView(makeIndicator());
 
         Button menuButton = new Button(this);
         menuButton.setText("Меню");
@@ -315,6 +356,9 @@ public class MainActivity extends Activity {
         title.setTextSize(22);
         title.setGravity(Gravity.CENTER);
         svcView.addView(title);
+        TextView indSvc = makeIndicator();
+        indSvc.setGravity(Gravity.CENTER);
+        svcView.addView(indSvc);
 
         svcStatus = new TextView(this);
         svcStatus.setTextSize(15);
@@ -379,6 +423,9 @@ public class MainActivity extends Activity {
         title.setTextSize(20);
         title.setGravity(Gravity.CENTER);
         longView.addView(title);
+        TextView indLong = makeIndicator();
+        indLong.setGravity(Gravity.CENTER);
+        longView.addView(indLong);
 
         longStatus = new TextView(this);
         longStatus.setTextSize(13);
@@ -1256,6 +1303,7 @@ public class MainActivity extends Activity {
         currentPin = null;
         setupPinMode();
         pinStatus.setText("Заблокировано");
+        updateIndicator();
     }
 
     @Override
@@ -1312,14 +1360,20 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        updateIndicator();
+        boolean unlocked = pinView != null && pinView.getVisibility() != View.VISIBLE;
+        if (unlocked) {
+            maybeReconnect();
+        }
+    }
+
+    @Override
     protected void onStop() {
         super.onStop();
-        boolean visible = (mainView != null && mainView.getVisibility() == View.VISIBLE)
-                || (svcView != null && svcView.getVisibility() == View.VISIBLE)
-                || (longView != null && longView.getVisibility() == View.VISIBLE);
-        if (visible && !externalActivity) {
-            lock();
-        }
+        // уход в фон (мессенджер, другой экран) не разрывает BLE и не блокирует хранилище:
+        // блокировка — только кнопкой «Блокировать» или кнопкой «Назад» на главном экране
     }
 
     @Override
