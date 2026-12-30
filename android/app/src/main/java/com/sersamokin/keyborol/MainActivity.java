@@ -28,6 +28,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -73,6 +74,13 @@ public class MainActivity extends Activity {
     private String pendingSlot;
     private final List<TextView> indicators = new ArrayList<>();
     private long lastAutoConnect;
+    private LinearLayout progressOverlay;
+    private ProgressBar progressBar;
+    private TextView progressText;
+    private Runnable progressTask;
+    private long progressStart;
+    private long progressEstimate;
+    private boolean sending;
 
     private final List<Entry> entries = new ArrayList<>();
     private final List<Entry> filtered = new ArrayList<>();
@@ -139,7 +147,83 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(buildLongView(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        progressOverlay = new LinearLayout(this);
+        progressOverlay.setOrientation(LinearLayout.VERTICAL);
+        progressOverlay.setBackgroundColor(Color.argb(235, 255, 255, 255));
+        progressOverlay.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        progressText = new TextView(this);
+        progressText.setTextSize(14);
+        progressOverlay.addView(progressText);
+
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        progressOverlay.addView(progressBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        progressOverlay.setVisibility(View.GONE);
+        FrameLayout.LayoutParams olp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        olp.gravity = Gravity.BOTTOM;
+        root.addView(progressOverlay, olp);
         return root;
+    }
+
+    private void startProgress(int length) {
+        long est = Math.max(1200L, length * 10L + (length / 20L) * 20L + 700L);
+        progressEstimate = est;
+        progressStart = System.currentTimeMillis();
+        sending = true;
+        progressBar.setProgress(0);
+        progressText.setText("Вставка пароля (" + length + " симв.)…");
+        progressOverlay.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(progressTask);
+        progressTask = new Runnable() {
+            @Override
+            public void run() {
+                if (!sending) {
+                    return;
+                }
+                long el = System.currentTimeMillis() - progressStart;
+                if (el > progressEstimate * 2L) {
+                    sending = false;
+                    progressOverlay.setVisibility(View.GONE);
+                    setMsg("Нет ответа от устройства: пароль не подтверждён");
+                    return;
+                }
+                int pct = (int) Math.min(98, el * 100 / progressEstimate);
+                progressBar.setProgress(pct);
+                progressText.setText(pct < 98
+                        ? ("Вставка пароля: " + pct + "%")
+                        : "Печать на ПК, ждём подтверждение…");
+                handler.postDelayed(this, 150);
+            }
+        };
+        handler.postDelayed(progressTask, 150);
+    }
+
+    private void finishProgress(boolean ok) {
+        if (!sending) {
+            return;
+        }
+        sending = false;
+        handler.removeCallbacks(progressTask);
+        progressBar.setProgress(100);
+        progressText.setText(ok ? "Готово" : "Не подтверждено устройством");
+        handler.postDelayed(() -> {
+            if (!sending) {
+                progressOverlay.setVisibility(View.GONE);
+            }
+        }, 900);
+    }
+
+    private void stopProgress() {
+        sending = false;
+        handler.removeCallbacks(progressTask);
+        if (progressOverlay != null) {
+            progressOverlay.setVisibility(View.GONE);
+        }
     }
 
     private TextView makeIndicator() {
@@ -188,7 +272,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.1");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.2");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -948,20 +1032,25 @@ public class MainActivity extends Activity {
         if (!ble.sendPassword(e.password)) {
             pendingEntry = null;
             setMsg("Не удалось отправить");
+        } else {
+            startProgress(e.password.length());
         }
     }
 
     private void handleAck(boolean ok, String text) {
         if (pendingEntry == null) {
+            finishProgress(ok);
             mainStatus.setText(ok ? "Готово" : "Ошибка: " + text);
             return;
         }
         Entry sent = pendingEntry;
         pendingEntry = null;
         if (!ok) {
+            finishProgress(false);
             mainStatus.setText("Ошибка: " + text);
             return;
         }
+        finishProgress(true);
         markInserted(sent);
         saveVault();
         adapter.notifyDataSetChanged();
@@ -1303,6 +1392,7 @@ public class MainActivity extends Activity {
         currentPin = null;
         setupPinMode();
         pinStatus.setText("Заблокировано");
+        stopProgress();
         updateIndicator();
     }
 
