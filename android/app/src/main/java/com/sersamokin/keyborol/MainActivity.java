@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -278,10 +279,39 @@ public class MainActivity extends Activity {
         updateIndicator();
     }
 
+    private boolean darkBg() {
+        return lum(bgColor) < 0.55;
+    }
+
+    private int borderColor() {
+        return darkBg() ? 0xFF8A8A8A : 0xFFB0B0B0;
+    }
+
+    private int inputBgColor() {
+        return darkBg() ? 0xFF2B2B2B : 0xFFFFFFFF;
+    }
+
+    private int dimColor() {
+        return darkBg() ? 0xFF9E9E9E : 0xFF757575;
+    }
+
     private void paintTree(View v, int textBtn) {
         if (v instanceof Button) {
-            v.setBackgroundColor(btnColor);
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(btnColor);
+            d.setCornerRadius(dp(10));
+            d.setStroke(dp(2), borderColor());
+            v.setBackground(d);
             ((Button) v).setTextColor(textBtn);
+        } else if (v instanceof EditText) {
+            GradientDrawable d = new GradientDrawable();
+            d.setColor(inputBgColor());
+            d.setCornerRadius(dp(8));
+            d.setStroke(dp(2), borderColor());
+            v.setBackground(d);
+            v.setPadding(dp(10), dp(10), dp(10), dp(10));
+            ((TextView) v).setTextColor(textOnBg);
+            ((TextView) v).setHintTextColor(dimColor());
         } else if (v instanceof TextView) {
             ((TextView) v).setTextColor(textOnBg);
         } else if (v instanceof LinearLayout || v instanceof FrameLayout
@@ -366,7 +396,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.4");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.5");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -422,13 +452,19 @@ public class MainActivity extends Activity {
         menuButton.setText("Меню");
         menuButton.setAllCaps(false);
         menuButton.setOnClickListener(v -> showService());
-        top.addView(menuButton);
+        LinearLayout.LayoutParams menuLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        menuLp.leftMargin = dp(4);
+        top.addView(menuButton, menuLp);
 
         Button importButton = new Button(this);
         importButton.setText("Импорт");
         importButton.setAllCaps(false);
         importButton.setOnClickListener(v -> pickFile());
-        top.addView(importButton);
+        LinearLayout.LayoutParams importLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        importLp.leftMargin = dp(4);
+        top.addView(importButton, importLp);
         mainView.addView(top, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -481,8 +517,10 @@ public class MainActivity extends Activity {
         lockButton.setText("Закрыть");
         lockButton.setAllCaps(false);
         lockButton.setOnClickListener(v -> lock());
-        row2.addView(lockButton, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lockLp.leftMargin = dp(6);
+        row2.addView(lockButton, lockLp);
         mainView.addView(row2, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -628,10 +666,11 @@ public class MainActivity extends Activity {
             imp.setText("Импорт из файла");
             imp.setAllCaps(false);
             imp.setOnClickListener(v -> pickFileForSlot(slot));
-            rowA.addView(imp, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            box.addView(rowA, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams impLp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            impLp.leftMargin = dp(6);
+            rowA.addView(imp, impLp);
+            box.addView(rowA, marginTop(6));
 
             LinearLayout rowB = new LinearLayout(this);
             rowB.setOrientation(LinearLayout.HORIZONTAL);
@@ -645,10 +684,11 @@ public class MainActivity extends Activity {
             del.setText("Удалить");
             del.setAllCaps(false);
             del.setOnClickListener(v -> confirmDeleteSlot(slot));
-            rowB.addView(del, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            box.addView(rowB, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams delLp = new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            delLp.leftMargin = dp(6);
+            rowB.addView(del, delLp);
+            box.addView(rowB, marginTop(4));
         }
 
         longView.addView(scroll, new LinearLayout.LayoutParams(
