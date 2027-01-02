@@ -107,6 +107,9 @@ public final class CsvParser {
                         if (c == passIdx) {
                             continue;
                         }
+                        if (isNumberColumn(rows, c, 0)) {
+                            continue; // колонка-номер (1, 2, 3...) — не название
+                        }
                         if (titleIdx < 0) {
                             titleIdx = c;
                         } else if (userIdx < 0) {
@@ -148,12 +151,51 @@ public final class CsvParser {
                     ? row.get(titleIdx).trim() : "";
             String username = userIdx >= 0 && userIdx < row.size() && row.get(userIdx) != null
                     ? row.get(userIdx).trim() : "";
+            if (isDigits(title)) {
+                title = "";
+            }
             if (title.isEmpty() && username.isEmpty()) {
-                title = "Пароль " + (result.size() + 1);
+                title = password; // без названия — показываем сам пароль, а не «Пароль N»
             }
             result.add(new Entry(title, username, password));
         }
         return result;
+    }
+
+    private static boolean isDigits(String s) {
+        if (s == null || s.isEmpty() || s.length() > 8) {
+            return false;
+        }
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isNumberColumn(List<List<String>> rows, int col, int start) {
+        int checked = 0;
+        for (int r = start; r < rows.size() && checked < 20; r++) {
+            List<String> row = rows.get(r);
+            if (row == null || col >= row.size()) {
+                continue;
+            }
+            String v = row.get(col);
+            if (v == null) {
+                continue;
+            }
+            v = v.trim();
+            if (v.isEmpty()) {
+                continue;
+            }
+            checked++;
+            if (!isDigits(v)) {
+                return false;
+            }
+        }
+        return checked > 0;
     }
 
     private static boolean looksLikePassword(String s) {

@@ -396,7 +396,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Локальное хранилище паролей • версия 1.4.6");
+        subtitle.setText("Локальное хранилище паролей • версия 1.4.7");
         subtitle.setTextSize(14);
         subtitle.setGravity(Gravity.CENTER);
         pinView.addView(subtitle, marginTop(8));
@@ -981,6 +981,9 @@ public class MainActivity extends Activity {
                 entries.addAll(loaded.entries);
                 keyHex = loaded.keyHex;
                 insertedCount = loaded.insertedCount;
+                if (fixOldTitles()) {
+                    Vault.save(this, pin, vaultData());
+                }
             }
             currentPin = pin;
             lastEntry = null;
@@ -993,6 +996,35 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             pinStatus.setText("Неверный PIN или повреждённая база");
         }
+    }
+
+    private boolean fixOldTitles() {
+        boolean changed = false;
+        for (Entry e : entries) {
+            if (e == null || e.password == null) {
+                continue;
+            }
+            if (e.username != null && !e.username.isEmpty()) {
+                continue;
+            }
+            String t = e.title == null ? "" : e.title.trim();
+            boolean auto = t.isEmpty() || t.matches("Пароль \\d+");
+            boolean digits = !t.isEmpty() && t.length() <= 8;
+            if (digits) {
+                for (int i = 0; i < t.length(); i++) {
+                    char c = t.charAt(i);
+                    if (c < '0' || c > '9') {
+                        digits = false;
+                        break;
+                    }
+                }
+            }
+            if (auto || digits) {
+                e.title = e.password;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private void showMain() {
